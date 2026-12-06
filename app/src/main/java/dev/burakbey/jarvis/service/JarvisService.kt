@@ -10,7 +10,6 @@ import android.app.Service
 import android.content.Context
 import android.content.BroadcastReceiver
 import android.content.IntentFilter
-import android.content.SharedPreferences
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -32,17 +31,11 @@ import dev.burakbey.jarvis.agent.PhoneAgent
 import dev.burakbey.jarvis.agent.Llm
 import dev.burakbey.jarvis.agent.AgentResult
 import dev.burakbey.jarvis.agent.ChatSession
-import dev.burakbey.jarvis.ai.AiMode
-import dev.burakbey.jarvis.ai.AiRouter
-import dev.burakbey.jarvis.ai.Endpoints
-import dev.burakbey.jarvis.ai.LocalServerManager
-import dev.burakbey.jarvis.ai.LocalWarmup
-import dev.burakbey.jarvis.ai.TaskKind
+import dev.burakbey.jarvis.ai.SettingsModelGate
 import dev.burakbey.jarvis.memory.MemoryStore
 import dev.burakbey.jarvis.persona.DailyGreeting
 import dev.burakbey.jarvis.persona.GreetingStore
 import dev.burakbey.jarvis.persona.Persona
-import dev.burakbey.jarvis.runtime.EmbeddedRuntime
 import dev.burakbey.jarvis.tasks.Interrupt
 import dev.burakbey.jarvis.tasks.TaskHistory
 import dev.burakbey.jarvis.tasks.TaskBoard
@@ -51,7 +44,6 @@ import dev.burakbey.jarvis.tasks.TaskType
 import dev.burakbey.jarvis.routines.Routine
 import dev.burakbey.jarvis.routines.RoutineRun
 import dev.burakbey.jarvis.routines.RoutineStore
-import dev.burakbey.jarvis.runtime.RuntimeConfig
 import dev.burakbey.jarvis.router.AppMatcher
 import dev.burakbey.jarvis.router.FastActionExecutor
 import dev.burakbey.jarvis.router.FastCommand
@@ -92,10 +84,7 @@ class JarvisService : Service() {
 
     // The assistant's brain. Created on first use so starting the service stays cheap.
     private val memoryStore by lazy { MemoryStore.get(this) }
-    private val localServer by lazy { LocalServerManager(this, settings) }
-    private val runtime by lazy { EmbeddedRuntime.get(this) }
-    private val aiRouter by lazy { AiRouter(this, settings, localServer, { runCatching { memoryStore }.getOrNull() }, runtime) }
-    @Volatile private var prestarting = false
+    private val gate by lazy { SettingsModelGate(settings) { runCatching { memoryStore }.getOrNull() } }
 
     // ---- Tasks: what is running, what was cancelled, what must not run twice ----
     private val routines by lazy { RoutineStore(this) }
@@ -144,10 +133,6 @@ class JarvisService : Service() {
     @Volatile private var cancelled = false
     private var startFailed = false
     private val locked get() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
-    private val privacyPrefs by lazy { getSharedPreferences("jarvis", MODE_PRIVATE) }
-    private val modeChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == "ai_mode" && !destroyed) endPrivateWork()
-    }
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = endPrivateWork()
     }
@@ -185,9 +170,7 @@ class JarvisService : Service() {
         voice.customWakePhrase = settings.customWakePhrase
         voice.earlyAccept = { text -> FastCommandRouter.earlyAcceptDelayMs(text) }
         voice.onMicProblem = { problem, _ -> onMicProblem(problem) }
-        runCatching { setupRuntime() }.onFailure { Log.w(TAG, "runtime setup skipped", it) }
         google = CommandListener(this)
-        privacyPrefs.registerOnSharedPreferenceChangeListener(modeChanged)
         ContextCompat.registerReceiver(this, screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
         createChannel()
         try {
@@ -241,29 +224,7 @@ class JarvisService : Service() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         // Android is short of memory: give back the voice model (about 200 MB). It reloads on the next reply.
-        if (level >= TRIM_RUNNING_CRITICAL) {
-            Kokoro.unload()
-            // The on-device model needs about 1 GB; it starts again by itself when it is next needed.
-            runCatching { runtime.stop("low memory") }
-        }
-    }
-
-    /** Wires up the on-device runtime: progress text, and the first-time model download (Wi-Fi unless you allowed mobile data). */
-    private fun setupRuntime() {
-        runtime.attach(this)
-        if (!settings.embeddedRuntimeEnabled) return
-        runtime.onStatus = { s -> main.post { onRuntimeStatus(s) } }
-        if (runtime.isSupported() && settings.aiMode != AiMode.OFFLINE) runtime.startDownloadIfNeeded(settings.downloadModelOnMobile)
-    }
-
-    private fun onRuntimeStatus(s: EmbeddedRuntime.Status) {
-        if (destroyed || state != State.IDLE) return
-        when (s.phase) {
-            EmbeddedRuntime.Phase.DOWNLOADING -> update("Downloading the on-device model… ${if (s.percent >= 0) "${s.percent}%" else s.detail}")
-            EmbeddedRuntime.Phase.FAILED, EmbeddedRuntime.Phase.NO_MODEL -> if (s.detail.isNotBlank()) update(s.detail)
-            EmbeddedRuntime.Phase.STOPPED -> if (runtime.hasModel()) update("On-device model ready. Say \"${settings.wakePromptPhrase}\"")
-            else -> Unit
-        }
+        if (level >= TRIM_RUNNING_CRITICAL) Kokoro.unload()
     }
 
     private fun onMicProblem(problem: String) {
@@ -278,7 +239,6 @@ class JarvisService : Service() {
     override fun onDestroy() {
         destroyed = true
         unregisterReceiver(screenOff)
-        privacyPrefs.unregisterOnSharedPreferenceChangeListener(modeChanged)
         running = false
         phase = Phase.OFF
         status = "Offline"
@@ -293,8 +253,6 @@ class JarvisService : Service() {
             google.cancel()
             speaker.shutdown()
         }
-        runtime.onStatus = null
-        runtime.detach(this)
         history.interruptAll()
         worker.shutdownNow()
         super.onDestroy()
@@ -364,7 +322,6 @@ class JarvisService : Service() {
         if (destroyed) return
         if (state != State.LISTENING_COMMAND) {
             trace.begin("wake")
-            warmLocalModel()
         }
         when (state) {
             State.LISTENING_COMMAND -> return
@@ -423,7 +380,7 @@ class JarvisService : Service() {
                     speaker.speak(prompt) { island { if (it.isShowing) it.speakingDone() } }
                 }
             }, 700)
-        } else if (settings.aiMode == AiMode.OFFLINE || locked) {
+        } else if (locked) {
             state = State.IDLE
             resumeListening()
             update("Unlock Jarvis and type your command, or install offline English recognition.")
@@ -431,7 +388,7 @@ class JarvisService : Service() {
             voice.stop() // Google's recognizer needs the microphone
             val heard: (String?) -> Unit = { text -> onHeard(text, followUp) }
             val listenOnline = {
-                if (!locked && settings.aiMode != AiMode.OFFLINE) google.listen(googleLanguage(), heard) else heard(null)
+                if (!locked) google.listen(heard) else heard(null)
             }
             if (followUp) listenOnline() else say(wakePrompt(), then = listenOnline)
         }
@@ -440,10 +397,8 @@ class JarvisService : Service() {
     /** What Jarvis says when woken and the user has not started speaking: the day's first greeting, otherwise "Yes?". */
     private fun wakePrompt(): String = greeting.takeGreeting() ?: "Yes?"
 
-    /** Offline English recognition, unless the user chose Hindi/Hinglish (then Google's recognizer is used). */
-    private val useOfflineAsr get() = voice.canTranscribe && settings.speechLanguage == "en"
-
-    private fun googleLanguage(): String? = if (settings.speechLanguage == "hi") "hi-IN" else null
+    /** Offline English recognition when its model is downloaded; otherwise Android's recognizer. */
+    private val useOfflineAsr get() = voice.canTranscribe
 
     private fun onHeard(text: String?, followUp: Boolean = false, interrupted: Boolean = false) {
         if (state != State.LISTENING_COMMAND) return
@@ -484,7 +439,6 @@ class JarvisService : Service() {
         val t = task.lowercase()
         val patterns = listOf(
             Regex("""\b(open|launch|close|exit|switch to|go to|tap|click|press|scroll|swipe|type|enter|send|text|call|dial|hang up|answer|reject|play|pause|skip|next|previous|turn on|turn off|enable|disable|increase|decrease|raise|lower|volume|brightness|screenshot|lock|unlock|navigate|share|copy|paste|set alarm|set a reminder|set reminder|set timer|change wallpaper)\b"""),
-            Regex("""(kholo|khol do|band karo|bhejo|bhej do|call karo|phone karo|lagao|laga do|bajao|chalao|chala do|on karo|off karo|badha do|kam karo|ghata do|screenshot lo|photo lo|record karo|mute karo|unmute karo|silent kar do|alarm laga|reminder laga)""")
         )
         return patterns.any { it.containsMatchIn(t) }
     }
@@ -495,13 +449,12 @@ class JarvisService : Service() {
         earlier: List<Pair<String, String>>,
         id: Int
     ): AgentResult {
-        // Which models, in which order, depends on the mode (auto / online / offline) and on what is reachable right now.
-        val models = aiRouter.plan(task, TaskKind.CHAT)
+        val models = gate.plan(task)
         if (models.isEmpty()) {
             return AgentResult(
                 false,
                 if (settings.modelsInOrder().isEmpty()) "No AI model is set up yet."
-                else "None of your models can be used in ${settings.aiMode.name.lowercase()} mode.",
+                else "None of your models has a secure HTTPS address.",
             )
         }
 
@@ -516,16 +469,6 @@ class JarvisService : Service() {
                 lastError = "${profile.name} has no API key"
                 continue
             }
-
-            // For the on-phone model this checks that the server answers and starts it through Termux if it does not.
-            val usable = aiRouter.ready(profile, hasAlternative = index < models.lastIndex) { text ->
-                main.post { if (!isStale(id) && !destroyed) update(text) }
-            }
-            if (!usable) {
-                lastError = if (Endpoints.isLoopback(profile.baseUrl)) aiRouter.localFailureHint() else "${profile.name} isn't reachable"
-                continue
-            }
-
             try {
                 main.post {
                     if (!isStale(id) && !destroyed) update("Thinking with ${profile.name}…")
@@ -533,7 +476,7 @@ class JarvisService : Service() {
 
                 // Notes the user asked Jarvis to keep go in the message, not the system prompt, so the system prompt stays cacheable.
                 if (locked || isStale(id)) return AgentResult(false, UNLOCK_PROMPT)
-                val memory = aiRouter.memoryContext(task, profile)
+                val memory = gate.memoryContext(task, profile)
                 val message = if (memory.isEmpty()) task else "$memory\n\n$task"
 
                 val session = Llm.newSession(config, CHAT_PROMPT, emptyList())
@@ -552,7 +495,7 @@ class JarvisService : Service() {
                 streamerFor = streamer?.let { id to it }
                 history.step(id, "Requested an answer from ${profile.name}.")
                 val turn = try {
-                    if (locked || isStale(id) || (settings.aiMode == AiMode.OFFLINE && profile.runtimeClient == null)) return AgentResult(false, "Task stopped.")
+                    if (locked || isStale(id)) return AgentResult(false, "Task stopped.")
                     session.send(message, emptyList()) { delta -> streamer?.onDelta(delta) }
                 } finally {
                     if (activeSession === session) activeSession = null
@@ -565,7 +508,7 @@ class JarvisService : Service() {
                 val reply = turn.text.trim()
                 if (reply.isNotBlank()) {
                     history.step(id, "Received the answer.")
-                    aiRouter.report(profile, true)
+                    gate.report(profile, true)
                     streamer?.finish()
                     return AgentResult(true, reply)
                 }
@@ -578,7 +521,7 @@ class JarvisService : Service() {
                     return AgentResult(false, "Okay, I stopped.")
                 }
                 dropStreamer()
-                aiRouter.report(profile, false)
+                gate.report(profile, false)
                 Log.e(TAG, "chat failed with ${profile.name}", e)
                 lastError = e.message ?: "Connection failed"
             }
@@ -587,30 +530,6 @@ class JarvisService : Service() {
         return AgentResult(
             false, "I couldn't reach any of your AI models. $lastError"
         )
-    }
-
-    /**
-     * Loads the on-phone model into memory while the user is still speaking, so its answer starts sooner. Only the short
-     * chat prompt is sent: the phone-control prompt is about a thousand tokens, and a server that is busy with it would
-     * make a following chat question wait. Never starts the server.
-     */
-    private fun warmLocalModel() {
-        if (settings.aiMode == AiMode.ONLINE) return
-        // The on-device model: bring it up now if it was stopped, then warm it. Starting is safe to ask for repeatedly.
-        if (settings.embeddedRuntimeEnabled && runtime.isSupported() && runtime.hasModel() && !prestarting) {
-            prestarting = true
-            Thread({
-                try {
-                    if (runtime.ensureRunning(20_000)) {
-                        LocalWarmup.warmAsync(runtime, RuntimeConfig.MODEL_NAME, CHAT_PROMPT)
-                    }
-                } finally {
-                    prestarting = false
-                }
-            }, "jarvis-prestart").apply { isDaemon = true }.start()
-            return
-        }
-
     }
 
     private fun isStale(id: Int) = board.isStale(id, taskId)
@@ -641,8 +560,7 @@ class JarvisService : Service() {
 
     private fun typeOf(c: FastCommand) = when (c) {
         is FastCommand.Volume, is FastCommand.Flashlight, is FastCommand.Media, is FastCommand.Ask,
-        is FastCommand.SetMode, is FastCommand.SetLanguage, is FastCommand.SetAlarm, is FastCommand.SetTimer,
-        FastCommand.Screenshot, FastCommand.LockScreen, is FastCommand.RuntimeControl,
+        is FastCommand.SetAlarm, is FastCommand.SetTimer, FastCommand.Screenshot, FastCommand.LockScreen,
         -> TaskType.INSTANT
         else -> TaskType.PHONE
     }
@@ -734,9 +652,9 @@ class JarvisService : Service() {
             worker.execute { if (!locked) runCatching { phraseMap = memoryStore.phraseCorrections() } }
         }
         val key = Routine.key(spoken)
-        if (key == "cancel routine" || key == "रूटीन रोकें") { handleCancel(null); return }
-        val resume = key == "continue routine" || key == "रूटीन जारी रखें"
-        val prefix = listOf("run routine", "रूटीन चलाओ").firstOrNull { key == it || key.startsWith("$it ") }
+        if (key == "cancel routine") { handleCancel(null); return }
+        val resume = key == "continue routine"
+        val prefix = "run routine".takeIf { key == it || key.startsWith("$it ") }
         val explicitRoutine = resume || prefix != null
         val task = if (explicitRoutine) spoken else PhraseCorrector.apply(spoken, phraseMap)
         // Phrases about the tasks themselves are never tasks: "cancel", "stop that, open YouTube", "what are you doing".
@@ -752,7 +670,7 @@ class JarvisService : Service() {
             }
             null -> Unit
         }
-        // A bare name must not intercept built-in commands such as "offline mode" or "forget my note".
+        // A bare name must not intercept built-in commands such as "volume up" or "forget my note".
         val memoryIntent = if (explicitRoutine) null else MemoryIntentParser.parse(task)
         val fast = if (!explicitRoutine && memoryIntent == null) FastCommandRouter.parse(task) else null
         val routine = when {
@@ -793,7 +711,7 @@ class JarvisService : Service() {
         }
         val id = idCounter.incrementAndGet()
         board.start(id, task, type)
-        val keep = !routineRequest && !locked && settings.aiMode != AiMode.OFFLINE && memoryIntent == null && fast !is FastCommand.TypeText && fast !is FastCommand.Dial && fast !is FastCommand.CallContact
+        val keep = !routineRequest && !locked && memoryIntent == null && fast !is FastCommand.TypeText && fast !is FastCommand.Dial && fast !is FastCommand.CallContact
         if (keep) history.start(id, task, forContext = type != TaskType.INSTANT)
         if (type != TaskType.INSTANT) {
             taskId = id
@@ -805,7 +723,7 @@ class JarvisService : Service() {
         state = State.WORKING
         voice.cancelCommand()
         // Do not restart wake-word detection during model processing.
-        // This prevents accidental wake-word detections from cancelling a slow Qwen request.
+        // This prevents accidental wake-word detections from cancelling a slow model request.
         lastTask = task
         island { it.working(board.foreground()?.text ?: task) }
         update("Working on: ${board.foreground()?.text ?: task}")
@@ -912,7 +830,7 @@ class JarvisService : Service() {
     /** The model path: acknowledge, then let the phone agent or the chat model answer on the worker thread. */
     private fun runModelTask(task: String, id: Int, type: TaskType) {
         scheduleAck(id)
-        val earlier = if (settings.aiMode == AiMode.OFFLINE || locked) emptyList() else recentConversation()
+        val earlier = if (locked) emptyList() else recentConversation()
         val phoneAction = type == TaskType.PHONE
 
         worker.execute {
@@ -920,7 +838,7 @@ class JarvisService : Service() {
                 if (phoneAction) {
                     withUi(true, AgentResult(false, "I'm still finishing the previous task. Please try again in a moment.")) {
                         if (!waitForUnlock(id)) return@withUi AgentResult(false, UNLOCK_PROMPT)
-                        PhoneAgent(settings, hostFor(id), aiRouter).run(task, earlier)
+                        PhoneAgent(settings, hostFor(id), gate).run(task, earlier)
                     }
                 } else {
                     if (waitForUnlock(id)) runChatTask(task, earlier, id) else AgentResult(false, UNLOCK_PROMPT)
@@ -989,7 +907,7 @@ class JarvisService : Service() {
         val note = if (streamed) null else pendingNote.also { pendingNote = null }
         val result = AgentResult(result0.success, listOfNotNull(prefix, note, result0.summary).joinToString(" "))
         lastResult = result.summary.takeUnless { locked }
-        if (keepInHistory && !locked && settings.aiMode != AiMode.OFFLINE) remember(task, result.summary)
+        if (keepInHistory && !locked) remember(task, result.summary)
         if (streamed) {
             // Each sentence is shown as it is spoken; the final text appears when the last one is done.
             streamer.whenDone {
@@ -1100,8 +1018,7 @@ class JarvisService : Service() {
                     }
                     if (isCancelled) got(null)
                     else if (useOfflineAsr) voice.listenForCommand(10_000) { got(it) }
-                    else if (settings.aiMode == AiMode.OFFLINE) got(null)
-                    else { voice.stop(); google.listen(googleLanguage()) { got(it); if (voice.hasWakeWord) voice.start() } }
+                    else { voice.stop(); google.listen { got(it); if (voice.hasWakeWord) voice.start() } }
                 }
             }
             // Give up after a minute, or straight away if the task is stopped.
@@ -1185,7 +1102,7 @@ class JarvisService : Service() {
         private const val TRIM_RUNNING_CRITICAL = 15 // ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
 
         private const val CHAT_PROMPT = "You are Jarvis, a helpful Android phone assistant. " +
-            "Reply naturally and concisely in the user's language, including Hindi or Hinglish. " +
+            "Reply naturally and concisely. " +
             "You are in conversation mode and cannot operate the phone in this mode. " +
             "Never claim you performed a phone action."
 

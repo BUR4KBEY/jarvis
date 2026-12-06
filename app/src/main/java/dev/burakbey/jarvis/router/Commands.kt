@@ -1,11 +1,8 @@
 package dev.burakbey.jarvis.router
 
-import dev.burakbey.jarvis.ai.AiMode
-
 enum class VolumeChange { UP, DOWN, MUTE, UNMUTE, SET }
 enum class MediaAction { PLAY, PAUSE, NEXT, PREVIOUS }
 enum class QueryKind { TIME, DATE, BATTERY }
-enum class RuntimeAction { DOWNLOAD, STATUS }
 
 /** Things Jarvis can do straight away, without asking a language model. */
 sealed interface FastCommand {
@@ -40,11 +37,6 @@ sealed interface FastCommand {
     data object Screenshot : FastCommand
     data object LockScreen : FastCommand
     data class Ask(val kind: QueryKind) : FastCommand
-    data class SetMode(val mode: AiMode) : FastCommand
-    data class SetLanguage(val lang: String) : FastCommand
-
-    /** "download the offline model" / "is the local model running". */
-    data class RuntimeControl(val action: RuntimeAction) : FastCommand
 }
 
 /** Commands about Jarvis's own memory. Only ever created from what the user said, never from model or screen text. */

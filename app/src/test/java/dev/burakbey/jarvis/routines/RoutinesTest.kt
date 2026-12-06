@@ -15,8 +15,6 @@ import androidx.appcompat.app.AlertDialog
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import dev.burakbey.jarvis.R
-import dev.burakbey.jarvis.Settings
-import dev.burakbey.jarvis.ai.AiMode
 import dev.burakbey.jarvis.service.JarvisService
 import dev.burakbey.jarvis.ui.RoutinesActivity
 import org.junit.Assert.*
@@ -105,11 +103,10 @@ class RoutinesTest {
         }
     }
 
-    @Test fun serviceRunsNamedRoutinesOfflineAndAcceptsTypedContinueOnlyOnce() {
+    @Test fun serviceRunsNamedRoutinesAndAcceptsTypedContinueOnlyOnce() {
         val steps = listOf(RoutineStep.App("Gone", "example.uninstalled"), RoutineStep.Volume(100))
         store.save(Routine.create().copy(name = "Focus time", steps = steps))
         shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
-        Settings(app).apply { aiMode = AiMode.OFFLINE; embeddedRuntimeEnabled = false }
         val audio = app.getSystemService(AudioManager::class.java)
         val stream = AudioManager.STREAM_MUSIC
         audio.setStreamVolume(stream, 0, 0)
@@ -150,18 +147,18 @@ class RoutinesTest {
     @Test fun builtInCommandsKeepTheirMeaningWhenARoutineSharesTheirName() {
         val stream = AudioManager.STREAM_MUSIC
         val audio = app.getSystemService(AudioManager::class.java)
-        val settings = Settings(app).apply { aiMode = AiMode.AUTO; embeddedRuntimeEnabled = false }
-        store.save(Routine.create().copy(name = "Offline mode", steps = listOf(RoutineStep.Volume(100))))
+        store.save(Routine.create().copy(name = "What time is it", steps = listOf(RoutineStep.Volume(100))))
+        JarvisService.resetForTest()
         shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
         audio.setStreamVolume(stream, 0, 0)
         val controller = Robolectric.buildService(JarvisService::class.java).create()
         try {
             fun request(task: String) = controller.get().onStartCommand(
                 Intent().setAction(JarvisService.ACTION_RUN).putExtra(JarvisService.EXTRA_TASK, task), 0, 1)
-            request("offline mode")
-            until { settings.aiMode == AiMode.OFFLINE && JarvisService.lastTask == null }
+            request("what time is it")
+            until { JarvisService.lastResult != null }
             assertEquals(0, audio.getStreamVolume(stream))
-            request("run routine offline mode")
+            request("run routine what time is it")
             until { audio.getStreamVolume(stream) == audio.getStreamMaxVolume(stream) }
         } finally { controller.destroy() }
     }

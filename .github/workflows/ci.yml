@@ -9,9 +9,6 @@ on:
 permissions:
   contents: read
 
-env:
-  LLAMA_CPP_REF: b12099
-
 # A newer push to the same branch replaces a build that is still running.
 concurrency:
   group: ci-${{ github.ref }}
@@ -37,32 +34,10 @@ jobs:
           path: app/libs/*.aar
           key: sherpa-onnx-${{ hashFiles('app/build.gradle.kts') }}
 
-      - name: Restore on-device model runtimes
-        id: llama-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: app/src/main/jniLibs/*/libllama_server.so
-          key: llama-server-three-abis-${{ env.LLAMA_CPP_REF }}-${{ hashFiles('scripts/build-llama-android.sh') }}
-
-      - name: Build on-device model runtimes
-        id: llama-build
-        if: steps.llama-cache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        run: bash scripts/build-llama-android.sh
-
-      - name: Cache completed native builds
-        if: steps.llama-build.outcome == 'success'
-        uses: actions/cache/save@v4
-        with:
-          path: app/src/main/jniLibs/*/libllama_server.so
-          key: ${{ steps.llama-cache.outputs.cache-primary-key }}
-
       # The APK is built and uploaded first, so a failing test or lint rule never hides an installable build.
       # The tests and lint still run below and still turn the workflow red when they fail.
       - name: Build debug APK
-        run: |
-          ./gradlew assembleDebug
-          python3 scripts/check-apk-abis.py debug
+        run: ./gradlew assembleDebug
 
       - uses: actions/upload-artifact@v4
         with:

@@ -1,0 +1,14 @@
+Jarvis
+
+This project is a fork of judejulius/jarvis (https://github.com/judejulius/jarvis),
+licensed under the MIT License (see LICENSE):
+
+  Copyright (c) 2026 Mohammad Joud Julius
+
+It includes code adapted from OAssist (https://github.com/outsidepro-arts/OAssist),
+licensed under the MIT License:
+
+  Copyright (c) 2026 Outsidepro Arts
+
+The adapted code is used in app/src/main/java/dev/burakbey/jarvis/vis/ and
+app/src/main/java/dev/burakbey/jarvis/shizuku/.

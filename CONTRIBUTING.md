@@ -15,13 +15,13 @@ You need:
 
 - **JDK 17 or newer**
 - **Android SDK** with platform 35 and build-tools 35 (Android Studio installs these)
-- An Android device with USB debugging or an x86_64 emulator. Gradle builds APKs for arm64-v8a, armeabi-v7a and x86_64, plus a universal APK.
+- An arm64 Android device with USB debugging. Gradle builds a single APK for `arm64-v8a`.
 
 ```bash
 git clone https://github.com/judejulius/jarvis.git
 cd jarvis
 ./gradlew assembleDebug
-adb install -r app/build/outputs/apk/debug/app-universal-debug.apk
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 The first build downloads the official sherpa-onnx Android library (about 50 MB) into `app/libs/` and checks its SHA-256. It's not stored in git.
@@ -81,7 +81,7 @@ The system prompt and tools live in `agent/PhoneAgent.kt`. The safety rules ther
 
 ### Translating the app
 
-The app's text is in `app/src/main/res/values/strings.xml` (English) and `values-hi/strings.xml` (Hindi). To add a language, copy `values/strings.xml` to `values-<code>/strings.xml` (for example `values-ta` for Tamil) and translate each string. Keep placeholders such as `%1$s` and `%1$d`, and keep `\n` line breaks. Leave "Jarvis", "Hey Jarvis" and example voice commands in English: the wake word and speech recognition only understand English, and spoken replies are English too. Build once: lint fails if any string is missing from your file, and Android 13 and newer then lists the language under *Settings → Apps → Jarvis → Language*.
+The app's text is in `app/src/main/res/values/strings.xml` (English). To add a language, copy `values/strings.xml` to `values-<code>/strings.xml` (for example `values-ta` for Tamil) and translate each string. Keep placeholders such as `%1$s` and `%1$d`, and keep `\n` line breaks. Leave "Jarvis", "Hey Jarvis" and example voice commands in English: the wake word and speech recognition only understand English, and spoken replies are English too. Build once: lint fails if any string is missing from your file, and Android 13 and newer then lists the language under *Settings → Apps → Jarvis → Language*.
 
 Not translated: what Jarvis says aloud, the status lines it shows while working (they are the same text it speaks), and crash reports.
 

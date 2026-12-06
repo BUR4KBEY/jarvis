@@ -4,8 +4,6 @@ import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
-import android.content.Context
-import android.content.SharedPreferences
 import android.os.Bundle
 import android.os.PersistableBundle
 import androidx.appcompat.app.AppCompatActivity
@@ -15,11 +13,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import dev.burakbey.jarvis.R
 import dev.burakbey.jarvis.Settings
-import dev.burakbey.jarvis.ai.AiMode
-import dev.burakbey.jarvis.ai.AiRouter
-import dev.burakbey.jarvis.ai.LocalServerManager
+import dev.burakbey.jarvis.ai.SettingsModelGate
 import dev.burakbey.jarvis.databinding.ActivityShareTextBinding
-import dev.burakbey.jarvis.runtime.EmbeddedRuntime
 import dev.burakbey.jarvis.share.MessagePlan
 import dev.burakbey.jarvis.share.SharedTextRequest
 import dev.burakbey.jarvis.share.TextAction
@@ -43,17 +38,12 @@ class ShareTextActivity : AppCompatActivity() {
     private lateinit var ui: ActivityShareTextBinding
     private val draft by lazy { ViewModelProvider(this)[ShareDraft::class.java] }
     private val settings by lazy { Settings(this) }
-    private val runtime by lazy { EmbeddedRuntime.get(this) }
     private val worker = Executors.newSingleThreadExecutor()
     private var request: SharedTextRequest? = null
     private var work: Future<*>? = null
     private var speaker: Speaker? = null
     private val busy get() = request != null || speaker != null
     private val locked get() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
-    private val prefs by lazy { getSharedPreferences("jarvis", Context.MODE_PRIVATE) }
-    private val modeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == "ai_mode" && busy) stopWork()
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -101,7 +91,6 @@ class ShareTextActivity : AppCompatActivity() {
             ui.status.setText(R.string.share_copied)
         }
         buttons()
-        prefs.registerOnSharedPreferenceChangeListener(modeListener)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -139,19 +128,14 @@ class ShareTextActivity : AppCompatActivity() {
     }
 
     private fun readAloud() {
-        val mode = settings.aiMode
-        val voice = Speaker(this, offlineOnly = mode == AiMode.OFFLINE)
-        if (mode == AiMode.OFFLINE && !voice.canSpeakOffline) {
-            ui.status.setText(R.string.share_need_voice)
-            return
-        }
+        val voice = Speaker(this)
         speaker = voice
         ui.passage.isEnabled = false
         ui.status.setText(R.string.share_reading)
         buttons()
         fun readNext(remaining: String) {
             if (speaker !== voice) return
-            if (settings.aiMode != mode || locked || remaining.isEmpty() || voice.playbackFailed) {
+            if (locked || remaining.isEmpty() || voice.playbackFailed) {
                 val failed = voice.playbackFailed
                 stopWork()
                 ui.status.text = if (failed) getString(R.string.share_voice_failed) else ""
@@ -165,14 +149,8 @@ class ShareTextActivity : AppCompatActivity() {
 
     private fun generate(action: TextAction) {
         val text = ui.passage.text.toString().trim()
-        val mode = settings.aiMode
-        val modelRuntime = runtime.takeIf { settings.embeddedRuntimeEnabled && it.hasModel() }
-        val router = AiRouter(this, settings, LocalServerManager(this, settings), { null }, modelRuntime)
-        val job = SharedTextRequest(router, { profile ->
-            !locked && settings.aiMode == mode && (mode != AiMode.OFFLINE || profile.runtimeClient != null)
-        })
+        val job = SharedTextRequest(SettingsModelGate(settings), { !locked })
         request = job
-        modelRuntime?.attach(job)
         ui.passage.isEnabled = false
         draft.action = null
         ui.result.text?.clear()
@@ -181,7 +159,7 @@ class ShareTextActivity : AppCompatActivity() {
         buttons()
         work = worker.submit {
             val result = try {
-                job.generate(action, text) { message -> runOnUiThread { if (request === job && !locked) ui.status.text = message } }
+                job.generate(action, text)
             } catch (_: CancellationException) { null } catch (_: Exception) { null }
             runOnUiThread {
                 if (request !== job) return@runOnUiThread
@@ -190,7 +168,7 @@ class ShareTextActivity : AppCompatActivity() {
                 buttons()
                 when {
                     locked -> ui.status.setText(R.string.share_unlock)
-                    result == null -> ui.status.setText(if (settings.aiMode == AiMode.OFFLINE) R.string.share_need_model else R.string.share_model_failed)
+                    result == null -> ui.status.setText(R.string.share_model_failed)
                     else -> {
                         draft.action = action
                         ui.result.setText(result)
@@ -208,7 +186,6 @@ class ShareTextActivity : AppCompatActivity() {
         job.cancel()
         work?.cancel(true)
         work = null
-        runtime.detach(job)
     }
 
     private fun stopWork() {
@@ -228,7 +205,6 @@ class ShareTextActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        prefs.unregisterOnSharedPreferenceChangeListener(modeListener)
         worker.shutdownNow()
         super.onDestroy()
     }

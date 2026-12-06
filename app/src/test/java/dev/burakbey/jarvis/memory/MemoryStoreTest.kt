@@ -45,16 +45,13 @@ class MemoryStoreTest {
     }
 
     @Test
-    fun styleNotesAlwaysGoToThePrompt_otherNotesOnlyToLocalModels() {
+    fun styleNotesAlwaysGoToThePrompt_otherNotesOnlyWhenSharingIsOn() {
         store.addFact("I prefer short answers", true)
         store.addFact("my wifi name is HomeNet", false)
-        val local = store.promptContext("what is my wifi name", toLocal = true, shareWithCloud = false)
-        assertTrue(local.contains("short answers"))
-        assertTrue(local.contains("HomeNet"))
-        val cloud = store.promptContext("what is my wifi name", toLocal = false, shareWithCloud = false)
+        val cloud = store.promptContext("what is my wifi name", shareWithCloud = false)
         assertTrue(cloud.contains("short answers"))
         assertFalse(cloud.contains("HomeNet"))
-        val sharedCloud = store.promptContext("what is my wifi name", toLocal = false, shareWithCloud = true)
+        val sharedCloud = store.promptContext("what is my wifi name", shareWithCloud = true)
         assertTrue(sharedCloud.contains("HomeNet"))
     }
 
@@ -197,10 +194,9 @@ class MemoryStoreTest {
     }
 
     @Test
-    fun taskHistoryIsOnlyShownToLocalModelsUnlessCloudSharingIsOn() {
+    fun taskHistoryIsOnlySharedWhenCloudSharingIsOn() {
         store.addTask("order biryani from the usual place", true)
-        assertTrue(store.promptContext("biryani", toLocal = true, shareWithCloud = false).contains("biryani"))
-        assertTrue(store.promptContext("biryani", toLocal = false, shareWithCloud = false).isEmpty())
-        assertTrue(store.promptContext("biryani", toLocal = false, shareWithCloud = true).contains("biryani"))
+        assertTrue(store.promptContext("biryani", shareWithCloud = false).isEmpty())
+        assertTrue(store.promptContext("biryani", shareWithCloud = true).contains("biryani"))
     }
 }

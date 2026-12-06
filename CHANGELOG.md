@@ -2,6 +2,27 @@
 
 All notable changes to this project are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - Unreleased
+
+### Removed
+- Termux llama-server profile and its scripts.
+- Embedded on-phone LLM runtime: the llama.cpp server, the GGUF model download, the runtime voice commands and the runtime settings.
+- Offline / Auto / Online AI mode, with its voice commands and settings.
+- Hindi, Hinglish and Devanagari recognition, commands and translations.
+- x86, x86_64 and armeabi-v7a APK splits.
+- The duplicate, unused `agent/FastCommandRouter`.
+- The `claude-delivery/` folder.
+- The Ollama provider preset. Saved Ollama models keep working as Custom (OpenAI-compatible) models.
+- The per-app language setting and the `ACCESS_NETWORK_STATE` permission.
+
+### Changed
+- Model selection uses your saved order, primary first, and falls back down the list on errors. A model that just failed is skipped for a while.
+- Share-text and routines use your cloud models.
+- The APK ships for `arm64-v8a` only.
+- Speech recognition is English only.
+- Groq's default model is `openai/gpt-oss-120b`.
+- Memories other than answer-style notes reach a model only when **Let cloud AI see my memories** is on.
+
 ## [Unreleased]
 
 ### Added

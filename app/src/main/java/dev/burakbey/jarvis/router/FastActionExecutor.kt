@@ -21,7 +21,6 @@ import dev.burakbey.jarvis.R
 import dev.burakbey.jarvis.Settings
 import dev.burakbey.jarvis.accessibility.JarvisAccessibilityService
 import dev.burakbey.jarvis.agent.SensitiveActions
-import dev.burakbey.jarvis.ai.AiMode
 import dev.burakbey.jarvis.apps.AppAction
 import dev.burakbey.jarvis.apps.ScreenItem
 import dev.burakbey.jarvis.apps.YouTubeAction
@@ -32,7 +31,6 @@ import dev.burakbey.jarvis.contacts.PermissionActivity
 import dev.burakbey.jarvis.contacts.PhoneNumber
 import dev.burakbey.jarvis.memory.MemoryStore
 import dev.burakbey.jarvis.memory.SensitiveFilter
-import dev.burakbey.jarvis.runtime.EmbeddedRuntime
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -145,7 +143,7 @@ class FastActionExecutor(
             Result(true, ok, if (ok) "The dialer is open with that number. Tap call to place it." else "I couldn't open the dialer.")
         }
         is FastCommand.CallContact -> callContact(cmd.name, canAct, asker)
-        is FastCommand.PlayYouTube -> if (settings.aiMode == AiMode.OFFLINE) Result(true, false, "YouTube search requires an online mode.") else playYouTube(cmd.query, recordStep, canAct)
+        is FastCommand.PlayYouTube -> playYouTube(cmd.query, recordStep, canAct)
         is FastCommand.TapText -> withPhoneControl { svc ->
             val msg = svc.tapByText(cmd.text, canAct)
             Result(true, msg.startsWith("Tapped"), msg, irreversible = msg == "Tapped by you.")
@@ -163,9 +161,6 @@ class FastActionExecutor(
             Result(true, msg.startsWith("Pressed"), if (msg.startsWith("Pressed")) "Locking the screen." else "I couldn't lock the screen.")
         }
         is FastCommand.Ask -> ask(cmd.kind)
-        is FastCommand.SetMode -> setMode(cmd.mode)
-        is FastCommand.SetLanguage -> setLanguage(cmd.lang)
-        is FastCommand.RuntimeControl -> runtimeControl(cmd.action)
     }
 
     // ---- Apps ----
@@ -320,7 +315,6 @@ class FastActionExecutor(
     // ---- Search, settings, clock ----
 
     private fun webSearch(cmd: FastCommand.WebSearch): Result {
-        if (settings.aiMode == AiMode.OFFLINE) return Result(true, false, "Web search requires an online mode.")
         val q = URLEncoder.encode(cmd.query, "UTF-8")
         val youtube = cmd.site == "youtube"
         val url = if (youtube) "https://www.youtube.com/results?search_query=$q" else "https://www.google.com/search?q=$q"
@@ -505,50 +499,6 @@ class FastActionExecutor(
             val bm = app.getSystemService(BatteryManager::class.java)
             val level = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
             Result(true, true, "Battery is at $level percent${if (bm.isCharging) " and charging" else ""}.")
-        }
-    }
-
-    private fun setMode(mode: AiMode): Result {
-        settings.aiMode = mode
-        val msg = when (mode) {
-            AiMode.AUTO -> "Automatic mode. I'll pick the local or cloud model for each request."
-            AiMode.ONLINE -> "Online mode. I'll prefer your cloud models."
-            AiMode.OFFLINE -> "Offline mode. Only the local model will answer."
-        }
-        return Result(true, true, msg)
-    }
-
-    private fun runtimeControl(action: RuntimeAction): Result {
-        val rt = EmbeddedRuntime.get(app)
-        if (!rt.isSupported()) return Result(true, false, "This build doesn't include the on-device model runtime.")
-        val s = rt.status
-        return when (action) {
-            RuntimeAction.DOWNLOAD -> when {
-                rt.hasModel() -> Result(true, true, "The on-device model is already installed.")
-                s.phase == EmbeddedRuntime.Phase.DOWNLOADING -> Result(true, true, "It's already downloading${if (s.percent >= 0) ", ${s.percent} percent done" else ""}.")
-                else -> {
-                    rt.startDownloadIfNeeded(allowMobileData = true) // the user asked for it explicitly
-                    Result(true, true, "Starting the download of the on-device model, about 1 gigabyte. I'll tell you when it's ready.")
-                }
-            }
-            RuntimeAction.STATUS -> Result(true, true, when (s.phase) {
-                EmbeddedRuntime.Phase.RUNNING -> "The on-device model is running."
-                EmbeddedRuntime.Phase.STARTING -> "The on-device model is starting."
-                EmbeddedRuntime.Phase.DOWNLOADING -> "The on-device model is downloading${if (s.percent >= 0) ", ${s.percent} percent" else ""}."
-                EmbeddedRuntime.Phase.NO_MODEL -> "The on-device model isn't downloaded yet. Say download the offline model."
-                EmbeddedRuntime.Phase.FAILED -> "The on-device model has a problem. ${s.detail}"
-                EmbeddedRuntime.Phase.STOPPED -> "The on-device model is installed and will start when needed."
-                EmbeddedRuntime.Phase.NO_BINARY -> "This build doesn't include the on-device model runtime."
-            })
-        }
-    }
-
-    private fun setLanguage(lang: String): Result {
-        settings.speechLanguage = lang
-        return if (lang == "hi") {
-            Result(true, true, "Okay. I'll listen for Hindi and Hinglish with Google speech recognition, and answer in English.")
-        } else {
-            Result(true, true, "Okay. English with offline recognition.")
         }
     }
 

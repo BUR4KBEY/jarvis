@@ -3,7 +3,6 @@ package dev.burakbey.jarvis.ui
 import android.os.Bundle
 import android.view.View
 import androidx.core.widget.doAfterTextChanged
-import dev.burakbey.jarvis.ai.AiMode
 import dev.burakbey.jarvis.ai.Endpoints
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -86,7 +85,7 @@ class ModelEditActivity : AppCompatActivity() {
     }
 
     private fun showFieldsFor(p: ProviderPreset) {
-        val local = p.id in setOf("lmstudio", "ollama", "custom")
+        val local = p.id in setOf("lmstudio", "custom")
         // Cloud providers have a fixed address, so only local/custom servers show it.
         ui.baseUrlLayout.visibility = if (local) View.VISIBLE else View.GONE
         ui.apiKeyLayout.visibility = if (p.needsKey || p.id == "custom") View.VISIBLE else View.GONE
@@ -120,12 +119,6 @@ class ModelEditActivity : AppCompatActivity() {
     }
 
     private fun test() {
-        if (settings.aiMode == AiMode.OFFLINE) {
-            ui.testResult.visibility = View.VISIBLE
-            ui.testResult.setTextColor(color(R.color.danger))
-            ui.testResult.setText(R.string.mode_offline_hint)
-            return
-        }
         val profile = current() ?: return
         ui.testButton.isEnabled = false
         ui.testButton.setText(R.string.testing)
@@ -177,7 +170,6 @@ class ModelEditActivity : AppCompatActivity() {
             "anthropic" to R.string.help_anthropic,
             "openai" to R.string.help_openai,
             "lmstudio" to R.string.help_lmstudio,
-            "ollama" to R.string.help_ollama,
             "openrouter" to R.string.help_openrouter,
             "gemini" to R.string.help_gemini,
             "groq" to R.string.help_groq,

@@ -92,8 +92,8 @@ internal class SettingsGuide(private val service: JarvisAccessibilityService) {
         listOf(text, contentDescription).any { it?.toString()?.trim()?.lowercase(Locale.ROOT) in labels }
 
     companion object {
-        private val DARK = setOf("dark theme", "dark mode", "गहरे रंग वाली थीम", "डार्क थीम", "डार्क मोड")
-        private val FONT = setOf("font size", "text size", "फ़ॉन्ट का साइज़", "फ़ॉन्ट का आकार", "फ़ॉन्ट साइज़")
-        private val FONT_PAGE = FONT + setOf("display size and text", "font size and style", "डिसप्ले का साइज़ और टेक्स्ट")
+        private val DARK = setOf("dark theme", "dark mode")
+        private val FONT = setOf("font size", "text size")
+        private val FONT_PAGE = FONT + setOf("display size and text", "font size and style")
     }
 }

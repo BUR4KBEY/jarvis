@@ -16,14 +16,8 @@ android {
         targetSdk = 35
         versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 1
         versionName = project.findProperty("versionName") as String? ?: "0.1.0"
-    }
-
-    splits {
-        abi {
-            isEnable = true
-            reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64")
-            isUniversalApk = true
+        ndk {
+            abiFilters += "arm64-v8a"
         }
     }
 
@@ -46,10 +40,6 @@ android {
             isMinifyEnabled = false
             if (keystore != null) signingConfig = signingConfigs.getByName("release")
         }
-    }
-    // Lists the app's languages so Android 13+ offers Jarvis under Settings > Apps > Language.
-    androidResources {
-        generateLocaleConfig = true
     }
 
     buildFeatures {
@@ -83,7 +73,6 @@ android {
     }
     packaging {
         jniLibs {
-            excludes += "**/x86/*.so" // The speech AAR also contains 32-bit x86.
             useLegacyPackaging = true // compress native libraries: much smaller APK to sideload
         }
         resources {

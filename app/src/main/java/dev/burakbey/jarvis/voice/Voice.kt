@@ -3,7 +3,6 @@ package dev.burakbey.jarvis.voice
 import android.content.Context
 import dev.burakbey.jarvis.CLOUD_VOICES
 import dev.burakbey.jarvis.Settings
-import dev.burakbey.jarvis.ai.AiMode
 import dev.burakbey.jarvis.ai.Endpoints
 
 interface VoiceEngine {
@@ -17,7 +16,7 @@ interface VoiceEngine {
  * otherwise Android's built-in voice. If a cloud voice fails (no internet, bad key), that sentence
  * is spoken locally instead, so Jarvis never goes silent. Settings are read on every call.
  */
-class Speaker(context: Context, private val offlineOnly: Boolean = false) {
+class Speaker(context: Context) {
     private val app = context.applicationContext
     private val settings = Settings(app)
     private val system by lazy { SystemVoice(app) }
@@ -26,7 +25,6 @@ class Speaker(context: Context, private val offlineOnly: Boolean = false) {
     private var speakingWithSystem = false
     private var speakingWithKokoro = false
     val playbackFailed get() = (speakingWithSystem && system.playbackFailed) || (speakingWithKokoro && Kokoro.lastError != null)
-    val canSpeakOffline get() = kokoroReady
     private var usedCloud = false
     private var configurationError: String? = null
     /** Whether the current speech can report its loudness (everything except Android's voice). */
@@ -50,13 +48,7 @@ class Speaker(context: Context, private val offlineOnly: Boolean = false) {
         configurationError = null
         speakingWithSystem = false
         speakingWithKokoro = false
-        if (offlineOnly || settings.aiMode == AiMode.OFFLINE) {
-            if (kokoroReady) {
-                speakingWithKokoro = true
-                Kokoro.speak(app, text, settings.kokoroSpeaker, settings.voiceSpeed, onDone)
-            }
-            else android.os.Handler(android.os.Looper.getMainLooper()).post(onDone)
-        } else if (config != null && Endpoints.secure(config.baseUrl)) {
+        if (config != null && Endpoints.secure(config.baseUrl)) {
             usedCloud = true
             measurable = true
             cloud.speak(config, text, settings.voiceSpeed, onDone) { speakLocally(text, onDone) }
@@ -67,7 +59,6 @@ class Speaker(context: Context, private val offlineOnly: Boolean = false) {
     }
 
     private fun speakLocally(text: String, onDone: () -> Unit) {
-        if (offlineOnly || settings.aiMode == AiMode.OFFLINE) { speak(text, onDone); return }
         // Kokoro when chosen, or as the fallback for a cloud voice; otherwise Android's voice.
         if (kokoroReady && settings.voiceEngine != "system") {
             measurable = true
