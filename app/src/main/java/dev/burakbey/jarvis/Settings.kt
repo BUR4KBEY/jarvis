@@ -2,6 +2,7 @@ package dev.burakbey.jarvis
 
 import android.content.Context
 import dev.burakbey.jarvis.ai.Endpoints
+import dev.burakbey.jarvis.security.SecretStore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -51,15 +52,17 @@ data class ModelProfile(
         return ProviderConfig(preset, url, key, model, if (preset.kind == ApiKind.ANTHROPIC) effort else "")
     }
 
+    /** Everything but the key, which [Settings] keeps in [SecretStore]. */
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("name", name).put("provider", providerId).put("base", baseUrl)
-        .put("key", apiKey).put("keyProvider", providerId).put("keyOrigin", Endpoints.credentialOrigin(baseUrl))
+        .put("keyProvider", providerId).put("keyOrigin", Endpoints.credentialOrigin(baseUrl))
         .put("model", model).put("effort", effort)
 
     companion object {
-        fun fromJson(o: JSONObject) = ModelProfile(
+        /** [storedKey] only applies while the provider and origin it was saved for are unchanged. */
+        fun fromJson(o: JSONObject, storedKey: String) = ModelProfile(
             o.getString("id"), o.optString("name"), o.optString("provider", "custom"), o.optString("base"),
-            o.optString("key").takeIf {
+            storedKey.takeIf {
                 o.optString("keyProvider") == o.optString("provider") &&
                     o.optString("keyOrigin") == Endpoints.credentialOrigin(o.optString("base"))
             }.orEmpty(), o.optString("model"), o.optString("effort", "medium"),
@@ -78,7 +81,9 @@ data class ProviderConfig(
 )
 
 class Settings(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
+    private val app = context.applicationContext
+    private val prefs = app.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
+    private val secrets = SecretStore(prefs)
 
     var maxSteps: Int
         get() = prefs.getInt("max_steps", 40)
@@ -137,7 +142,10 @@ class Settings(context: Context) {
     fun profiles(): List<ModelProfile> {
         migrateLegacyProvider()
         val arr = JSONArray(prefs.getString("profiles", "[]"))
-        return (0 until arr.length()).map { ModelProfile.fromJson(arr.getJSONObject(it)) }
+        return (0 until arr.length()).map {
+            val o = arr.getJSONObject(it)
+            ModelProfile.fromJson(o, secrets.get(profileKey(o.getString("id"))).orEmpty())
+        }
     }
 
     var primaryId: String?
@@ -157,12 +165,14 @@ class Settings(context: Context) {
         val all = profiles().toMutableList()
         val i = all.indexOfFirst { it.id == profile.id }
         if (i >= 0) all[i] = profile else all += profile
+        putKey(profileKey(profile.id), profile.apiKey)
         writeProfiles(all)
         if (all.size == 1) primaryId = profile.id
     }
 
     fun deleteProfile(id: String) {
         writeProfiles(profiles().filter { it.id != id })
+        secrets.put(profileKey(id), null)
         if (prefs.getString("primary", null) == id) primaryId = profiles().firstOrNull()?.id
     }
 
@@ -172,10 +182,11 @@ class Settings(context: Context) {
     /** Earlier versions stored one setting per provider; turn any that were filled in into profiles. */
     private fun migrateLegacyProvider() {
         if (prefs.contains("profiles")) return
+        secrets.migratePlain() // the per-provider keys may still be plain text
         val migrated = PROVIDERS.mapNotNull { p ->
-            val key = prefs.getString("p.${p.id}.key", "")!!
+            val hasKey = secrets.has("p.${p.id}.key")
             val model = prefs.getString("p.${p.id}.model", null)
-            if (key.isBlank() && (p.needsKey || model == null)) return@mapNotNull null
+            if (!hasKey && (p.needsKey || model == null)) return@mapNotNull null
             ModelProfile(
                 name = p.label.substringBefore(" ("), providerId = p.id,
                 baseUrl = prefs.getString("p.${p.id}.base", null) ?: p.defaultBaseUrl, apiKey = "",
@@ -213,7 +224,7 @@ class Settings(context: Context) {
         val preset = CLOUD_VOICES.first { it.id == id }
         return CloudVoiceConfig(
             id = id,
-            apiKey = prefs.getString("tts_${id}_key", "")!!.ifEmpty { if (id == "openai") openAiKeyFromModels() else "" },
+            apiKey = secrets.get(voiceKey(id)).orEmpty().ifEmpty { if (id == "openai") openAiKeyFromModels() else "" },
             model = prefs.getString("tts_${id}_model", "")!!.ifEmpty { preset.defaultModel },
             voice = prefs.getString("tts_${id}_voice", null) ?: preset.defaultVoice,
             baseUrl = if (preset.editableUrl) prefs.getString("tts_${id}_url", "")!!.ifEmpty { preset.defaultBaseUrl } else preset.defaultBaseUrl,
@@ -221,8 +232,8 @@ class Settings(context: Context) {
     }
 
     fun saveCloudVoice(c: CloudVoiceConfig) {
+        putKey(voiceKey(c.id), c.apiKey.trim())
         prefs.edit()
-            .putString("tts_${c.id}_key", c.apiKey.trim())
             .putString("tts_${c.id}_model", c.model.trim())
             .putString("tts_${c.id}_voice", c.voice.trim())
             .putString("tts_${c.id}_url", c.baseUrl.trim().trimEnd('/'))
@@ -232,6 +243,55 @@ class Settings(context: Context) {
     /** Re-use the key of an OpenAI model the user already added, so they don't have to paste it twice. */
     private fun openAiKeyFromModels(): String =
         modelsInOrder().filter { it.providerId == "openai" }.firstNotNullOfOrNull { it.toConfig().apiKey.ifBlank { null } }.orEmpty()
+
+    // ---- Keys ----
+
+    private fun profileKey(id: String) = "profile.$id.key"
+
+    private fun voiceKey(id: String) = "tts_${id}_key"
+
+    /**
+     * A blank field over a key that can no longer be decrypted means "not entered again yet", not "delete
+     * it": keep it so [lostKeys] still lists it.
+     */
+    private fun putKey(name: String, value: String) {
+        if (value.isBlank() && secrets.get(name) == null) return
+        secrets.put(name, value)
+    }
+
+    /**
+     * Moves every API key still stored as plain text into [SecretStore]: cloud voice keys, the per-provider
+     * keys of the oldest versions, and the keys inside the model profiles. Run once at startup; safe to repeat.
+     */
+    fun migrateSecrets() {
+        secrets.migratePlain()
+        migrateLegacyProvider()
+        // The per-provider keys only told the legacy migration which providers were set up; nothing reads them now.
+        secrets.names().filter { LEGACY_KEY.matches(it) }.forEach { secrets.put(it, null) }
+
+        val arr = JSONArray(prefs.getString("profiles", "[]"))
+        val withKeys = (0 until arr.length()).map { arr.getJSONObject(it) }.filter { it.has("key") }
+        if (withKeys.isEmpty()) return
+        for (o in withKeys) {
+            putKey(profileKey(o.getString("id")), o.optString("key"))
+            o.remove("key")
+        }
+        prefs.edit().putString("profiles", arr.toString()).apply()
+    }
+
+    /**
+     * Saved keys that can't be decrypted any more (the phone's key store was reset, e.g. when the screen lock
+     * was removed), as model names and voice labels. Each needs entering again.
+     */
+    fun lostKeys(): List<String> {
+        val lost = secrets.unreadable().toSet()
+        if (lost.isEmpty()) return emptyList()
+        return profiles().filter { profileKey(it.id) in lost }.map { it.name } +
+            CLOUD_VOICES.filter { voiceKey(it.id) in lost }.map { app.getString(R.string.voice_key_label, it.name) }
+    }
+
+    /** Drops the keys [lostKeys] reports, so the notice goes away for keys the user no longer needs. */
+    fun forgetLostKeys() = secrets.unreadable().forEach { secrets.put(it, null) }
 
     // ---- Conversation ----
 
@@ -271,6 +331,10 @@ class Settings(context: Context) {
     var rememberTasks: Boolean
         get() = prefs.getBoolean("remember_tasks", true)
         set(v) = prefs.edit().putBoolean("remember_tasks", v).apply()
+
+    private companion object {
+        val LEGACY_KEY = Regex("""p\.[^.]+\.key""")
+    }
 }
 
 data class CloudVoiceConfig(val id: String, val apiKey: String, val model: String, val voice: String, val baseUrl: String)

@@ -15,6 +15,8 @@ import androidx.test.core.app.ApplicationProvider
 import dev.burakbey.jarvis.ModelProfile
 import dev.burakbey.jarvis.R
 import dev.burakbey.jarvis.Settings
+import dev.burakbey.jarvis.security.FakeSecretCipher
+import dev.burakbey.jarvis.security.SecretStore
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,6 +37,7 @@ class ScreenshotTest {
     @Before
     fun setUp() {
         ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE).edit().clear().commit()
+        SecretStore.defaultCipher = FakeSecretCipher() // Robolectric has no AndroidKeyStore
     }
 
     private fun withModels() = Settings(ctx).apply {
@@ -95,7 +98,11 @@ class ScreenshotTest {
                 primary.performClick()
                 skip.performClick() // past microphone (the permission prompt is a system dialog)
                 capturePage(a, "onboard_2_phone_control")
-                skip.performClick(); skip.performClick()
+                skip.performClick()
+                capturePage(a, "onboard_2_shizuku")
+                skip.performClick()
+                capturePage(a, "onboard_2_assistant")
+                skip.performClick(); skip.performClick() // past the assistant and battery steps
                 capturePage(a, "onboard_3_downloads")
                 skip.performClick()
                 capturePage(a, "onboard_4_model")

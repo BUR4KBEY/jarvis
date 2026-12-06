@@ -83,10 +83,12 @@ class PrivacyBoundaryTest {
 
     @Test fun savedCredentialsRequireMatchingProviderAndOrigin() {
         val profile = ModelProfile(name = "Mine", providerId = "custom", baseUrl = "https://one.example/v1", apiKey = "dummy", model = "m")
-        assertEquals("dummy", ModelProfile.fromJson(profile.toJson()).toConfig().apiKey)
-        assertEquals("", ModelProfile.fromJson(profile.toJson().put("base", "https://two.example/v1")).toConfig().apiKey)
-        assertEquals("", ModelProfile.fromJson(profile.toJson().put("provider", "openai")).toConfig().apiKey)
-        assertEquals("", ModelProfile.fromJson(profile.toJson().also { it.remove("keyOrigin") }).toConfig().apiKey)
+        // The key itself lives in SecretStore; the JSON records which provider and origin it was saved for.
+        assertFalse(profile.toJson().has("key"))
+        assertEquals("dummy", ModelProfile.fromJson(profile.toJson(), "dummy").toConfig().apiKey)
+        assertEquals("", ModelProfile.fromJson(profile.toJson().put("base", "https://two.example/v1"), "dummy").toConfig().apiKey)
+        assertEquals("", ModelProfile.fromJson(profile.toJson().put("provider", "openai"), "dummy").toConfig().apiKey)
+        assertEquals("", ModelProfile.fromJson(profile.toJson().also { it.remove("keyOrigin") }, "dummy").toConfig().apiKey)
     }
 
     @Test fun screenInspectionWithholdsSensitiveTreesAndImagesDefaultOff() {

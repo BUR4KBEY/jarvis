@@ -14,6 +14,8 @@ import com.google.android.material.button.MaterialButton
 import dev.burakbey.jarvis.R
 import dev.burakbey.jarvis.Settings
 import dev.burakbey.jarvis.databinding.ActivityOnboardingBinding
+import dev.burakbey.jarvis.shizuku.ShizukuShell
+import dev.burakbey.jarvis.shizuku.ShizukuState
 import dev.burakbey.jarvis.service.JarvisService
 
 /**
@@ -24,13 +26,14 @@ class OnboardingActivity : AppCompatActivity() {
 
     private val DOWNLOADS = listOf(Setup.Item.WAKE_WORD, Setup.Item.SPEECH, Setup.Item.VOICE)
 
-    private enum class Step { WELCOME, MICROPHONE, PHONE_CONTROL, BACKGROUND, DOWNLOADS, MODEL, DONE }
+    private enum class Step { WELCOME, MICROPHONE, PHONE_CONTROL, SHIZUKU, ASSISTANT, BACKGROUND, DOWNLOADS, MODEL, DONE }
 
     private lateinit var ui: ActivityOnboardingBinding
     private lateinit var settings: Settings
     private var step = Step.WELCOME
     private var refreshDownloads: (() -> Unit)? = null
     private val onDownload: () -> Unit = { refreshDownloads?.invoke(); render() }
+    private val onShizuku: (ShizukuState) -> Unit = { render() }
     private var autoAdvance: Runnable? = null
     private val askedFor = mutableSetOf<Step>()
     private val attempted = mutableSetOf<Step>()
@@ -54,12 +57,14 @@ class OnboardingActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         Downloads.listen(onDownload)
+        ShizukuShell.addListener(onShizuku)
         render()
     }
 
     override fun onPause() {
         super.onPause()
         Downloads.unlisten(onDownload)
+        ShizukuShell.removeListener(onShizuku)
         autoAdvance?.let { ui.root.removeCallbacks(it) }
     }
 
@@ -71,6 +76,8 @@ class OnboardingActivity : AppCompatActivity() {
     private fun isDone(s: Step): Boolean = when (s) {
         Step.MICROPHONE -> Setup.isDone(this, Setup.Item.MICROPHONE)
         Step.PHONE_CONTROL -> Setup.isDone(this, Setup.Item.PHONE_CONTROL)
+        Step.SHIZUKU -> Setup.isDone(this, Setup.Item.SHIZUKU)
+        Step.ASSISTANT -> Setup.isDone(this, Setup.Item.ASSISTANT)
         Step.BACKGROUND -> Setup.isDone(this, Setup.Item.BACKGROUND)
         Step.DOWNLOADS -> DOWNLOADS.all { Setup.isDone(this, it) }
         Step.MODEL -> settings.primary() != null
@@ -109,6 +116,17 @@ class OnboardingActivity : AppCompatActivity() {
                     }
                 }
             }
+            Step.SHIZUKU -> {
+                show(R.drawable.ic_bolt, R.string.ob_shizuku_title, getString(R.string.ob_shizuku_body),
+                    if (done) R.string.continue_ else Setup.shizukuAction())
+                if (!done) addNote(Setup.shizukuStatus(this))
+                if (ShizukuShell.state == ShizukuState.NOT_RUNNING) addNote(getString(R.string.shizuku_start_help))
+            }
+            Step.ASSISTANT -> {
+                show(R.drawable.ic_home, R.string.ob_assistant_title, getString(R.string.ob_assistant_body),
+                    when { done -> R.string.continue_; step in attempted -> R.string.continue_anyway; else -> R.string.choose_jarvis })
+                addNote(getString(R.string.assistant_samsung_hint))
+            }
             Step.BACKGROUND -> show(R.drawable.ic_battery, R.string.ob_bg_title, getString(R.string.ob_bg_body),
                 when { done -> R.string.continue_; step in attempted -> R.string.continue_anyway; else -> R.string.allow })
             Step.DOWNLOADS -> {
@@ -128,7 +146,7 @@ class OnboardingActivity : AppCompatActivity() {
 
         // Tick a step off as soon as the user comes back having done it.
         autoAdvance?.let { ui.root.removeCallbacks(it) }
-        if (done && step in setOf(Step.MICROPHONE, Step.PHONE_CONTROL, Step.BACKGROUND, Step.DOWNLOADS)) {
+        if (done && step in setOf(Step.MICROPHONE, Step.PHONE_CONTROL, Step.SHIZUKU, Step.ASSISTANT, Step.BACKGROUND, Step.DOWNLOADS)) {
             autoAdvance = Runnable { next() }.also { ui.root.postDelayed(it, 900) }
         }
     }
@@ -161,7 +179,7 @@ class OnboardingActivity : AppCompatActivity() {
 
     private fun primaryAction() {
         // Optional steps can't trap the user: after one attempt the button moves on.
-        if (step == Step.BACKGROUND && step in attempted && !isDone(step)) { next(); return }
+        if ((step == Step.BACKGROUND || step == Step.ASSISTANT) && step in attempted && !isDone(step)) { next(); return }
         if (isDone(step) || step == Step.WELCOME) {
             if (step == Step.DONE) finishOnboarding(activate = true) else next()
             return
@@ -169,6 +187,8 @@ class OnboardingActivity : AppCompatActivity() {
         when (step) {
             Step.MICROPHONE -> Setup.act(this, Setup.Item.MICROPHONE)
             Step.PHONE_CONTROL -> Setup.act(this, Setup.Item.PHONE_CONTROL)
+            Step.SHIZUKU -> Setup.act(this, Setup.Item.SHIZUKU)
+            Step.ASSISTANT -> { attempted += step; Setup.act(this, Setup.Item.ASSISTANT) }
             Step.BACKGROUND -> { attempted += step; Setup.act(this, Setup.Item.BACKGROUND) }
             Step.DOWNLOADS -> {
                 if (Downloads.progress.isNotEmpty()) { next(); return }

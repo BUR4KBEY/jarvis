@@ -5,6 +5,8 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import dev.burakbey.jarvis.CloudVoiceConfig
 import dev.burakbey.jarvis.Settings
+import dev.burakbey.jarvis.security.FakeSecretCipher
+import dev.burakbey.jarvis.security.SecretStore
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
@@ -34,6 +36,7 @@ class CloudVoiceTest {
     @Before
     fun setUp() {
         ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE).edit().clear().commit()
+        SecretStore.defaultCipher = FakeSecretCipher() // Robolectric has no AndroidKeyStore
         server.start()
     }
 

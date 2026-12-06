@@ -9,6 +9,8 @@ import com.google.android.material.chip.ChipGroup
 import dev.burakbey.jarvis.R
 import dev.burakbey.jarvis.Settings
 import dev.burakbey.jarvis.ModelProfile
+import dev.burakbey.jarvis.security.FakeSecretCipher
+import dev.burakbey.jarvis.security.SecretStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -31,6 +33,7 @@ class AppFlowTest {
     @Before
     fun setUp() {
         ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE).edit().clear().commit()
+        SecretStore.defaultCipher = FakeSecretCipher() // Robolectric has no AndroidKeyStore
         settings = Settings(ctx)
     }
 
@@ -48,7 +51,7 @@ class AppFlowTest {
                 val primary = activity.findViewById<android.view.View>(R.id.primaryButton)
                 val skip = activity.findViewById<android.view.View>(R.id.skipButton)
                 primary.performClick() // welcome -> microphone
-                repeat(5) { skip.performClick(); ShadowLooper.idleMainLooper() } // mic, phone, battery, downloads, model
+                repeat(7) { skip.performClick(); ShadowLooper.idleMainLooper() } // mic, phone, shizuku, assistant, battery, downloads, model
                 skip.performClick() // done -> "go to app without activating"
                 assertTrue(settings.onboarded)
                 assertEquals(MainActivity::class.java.name, shadowOf(activity).nextStartedActivity.component?.className)

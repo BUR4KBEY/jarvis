@@ -29,6 +29,9 @@ import dev.burakbey.jarvis.databinding.ItemCheckBinding
 import dev.burakbey.jarvis.voice.Kokoro
 import dev.burakbey.jarvis.voice.ModelDownloader
 import dev.burakbey.jarvis.voice.SpeechModel
+import dev.burakbey.jarvis.shizuku.ShizukuShell
+import dev.burakbey.jarvis.shizuku.ShizukuState
+import dev.burakbey.jarvis.vis.AssistantRole
 import dev.burakbey.jarvis.voice.WakeModel
 
 /** The things Jarvis needs before it can work, shared by onboarding, home and settings. */
@@ -47,6 +50,8 @@ object Setup {
         WAKE_WORD(R.drawable.ic_wave, R.string.item_wake_title, R.string.item_wake_sub, R.string.download, false),
         SPEECH(R.drawable.ic_mic, R.string.item_speech_title, R.string.item_speech_sub, R.string.download, false),
         VOICE(R.drawable.ic_voice, R.string.item_voice_title, R.string.item_voice_sub, R.string.download, false),
+        SHIZUKU(R.drawable.ic_bolt, R.string.item_shizuku_title, R.string.item_shizuku_sub, R.string.allow, false),
+        ASSISTANT(R.drawable.ic_home, R.string.item_assistant_title, R.string.item_assistant_sub, R.string.choose, false),
     }
 
     val PERMISSIONS: Array<String> = buildList {
@@ -61,6 +66,9 @@ object Setup {
         Item.WAKE_WORD -> WakeModel.isInstalled(context)
         Item.SPEECH -> SpeechModel.isInstalled(context)
         Item.VOICE -> Kokoro.isInstalled(context)
+        // Connecting means the permission is granted and the shell service is starting.
+        Item.SHIZUKU -> ShizukuShell.state.let { it == ShizukuState.CONNECTED || it == ShizukuState.CONNECTING }
+        Item.ASSISTANT -> AssistantRole.isHeld(context)
     }
 
     fun remaining(context: Context) = Item.entries.filter { !isDone(context, it) }
@@ -89,8 +97,53 @@ object Setup {
                 }
             }
             Item.WAKE_WORD, Item.SPEECH, Item.VOICE -> Downloads.start(activity.applicationContext, item)
+            Item.SHIZUKU -> openShizuku(activity)
+            Item.ASSISTANT -> {
+                Toast.makeText(activity, R.string.toast_assistant, Toast.LENGTH_LONG).show()
+                activity.startActivity(AssistantRole.requestIntent(activity))
+            }
         }
     }
+
+    /** What the Shizuku row says for its current state. */
+    fun shizukuStatus(context: Context): String = context.getString(
+        when (ShizukuShell.state) {
+            ShizukuState.NOT_INSTALLED -> R.string.shizuku_not_installed
+            ShizukuState.NOT_RUNNING -> R.string.shizuku_not_running
+            ShizukuState.NO_PERMISSION -> R.string.shizuku_no_permission
+            ShizukuState.CONNECTING -> R.string.shizuku_connecting
+            ShizukuState.CONNECTED -> R.string.shizuku_connected
+        }
+    )
+
+    /** The next thing to do for Shizuku: install it, open it to start it, or allow Jarvis. */
+    @StringRes fun shizukuAction(): Int = when (ShizukuShell.state) {
+        ShizukuState.NOT_INSTALLED -> R.string.get_shizuku
+        ShizukuState.NO_PERMISSION -> R.string.allow
+        else -> R.string.open_shizuku
+    }
+
+    private fun openShizuku(activity: Activity) {
+        when (ShizukuShell.state) {
+            ShizukuState.NOT_INSTALLED -> {
+                val store = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${ShizukuShell.SHIZUKU_PACKAGE}"))
+                val github = Intent(Intent.ACTION_VIEW, Uri.parse(SHIZUKU_RELEASES))
+                listOf(store, github).firstOrNull { runCatching { activity.startActivity(it) }.isSuccess }
+            }
+            ShizukuState.NO_PERMISSION -> if (!ShizukuShell.requestPermission()) {
+                // Denied with "don't ask again": only the Shizuku app can grant it now.
+                Toast.makeText(activity, R.string.toast_shizuku_grant, Toast.LENGTH_LONG).show()
+                launchShizuku(activity)
+            }
+            else -> launchShizuku(activity)
+        }
+    }
+
+    private fun launchShizuku(activity: Activity) {
+        activity.packageManager.getLaunchIntentForPackage(ShizukuShell.SHIZUKU_PACKAGE)?.let { activity.startActivity(it) }
+    }
+
+    private const val SHIZUKU_RELEASES = "https://github.com/RikkaApps/Shizuku/releases"
 
     private fun isAccessibilityEnabled(context: Context): Boolean {
         if (JarvisAccessibilityService.instance != null) return true
@@ -106,7 +159,6 @@ object Setup {
             row.icon.setImageResource(item.icon)
             row.title.setText(item.title)
             row.subtitle.setText(item.subtitle)
-            row.action.setText(item.action)
             row.action.setOnClickListener { act(activity, item) }
             item to row
         }
@@ -115,13 +167,14 @@ object Setup {
                 val progress = Downloads.progress[item]
                 val done = isDone(activity, item) && progress == null
                 row.done.visibility = if (done) View.VISIBLE else View.GONE
+                row.action.setText(if (item == Item.SHIZUKU) shizukuAction() else item.action)
                 row.action.visibility = if (done || progress != null) View.GONE else View.VISIBLE
                 row.progress.visibility = if (progress != null) View.VISIBLE else View.GONE
                 if (progress != null) {
                     row.progress.setProgressCompat(progress, true)
                     row.subtitle.text = if (progress >= 90) activity.getString(R.string.unpacking) else activity.getString(R.string.downloading_percent, progress)
                 } else {
-                    row.subtitle.text = Downloads.errors[item] ?: activity.getString(item.subtitle)
+                    row.subtitle.text = Downloads.errors[item] ?: if (item == Item.SHIZUKU) shizukuStatus(activity) else activity.getString(item.subtitle)
                 }
                 row.icon.alpha = if (done) 1f else 0.6f
             }

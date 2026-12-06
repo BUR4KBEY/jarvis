@@ -49,9 +49,14 @@ class BackgroundStepTest {
                 val title = a.findViewById<TextView>(R.id.stepTitle)
                 primary.performClick() // welcome
                 ShadowLooper.idleMainLooper()
-                // Microphone is granted, so it auto-advances; phone control isn't, so skip it.
+                // Microphone is granted, so it auto-advances; phone control, Shizuku and the assistant role aren't, so skip them.
                 shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
-                a.findViewById<View>(R.id.skipButton).performClick()
+                val skip = a.findViewById<View>(R.id.skipButton)
+                skip.performClick()
+                assertEquals("Faster phone control", title.text)
+                skip.performClick()
+                assertEquals("Use Jarvis as digital assistant", title.text)
+                skip.performClick()
                 assertEquals("Stay awake for you", title.text)
 
                 primary.performClick() // ALLOW

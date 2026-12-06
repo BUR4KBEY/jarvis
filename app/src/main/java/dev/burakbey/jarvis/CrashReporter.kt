@@ -5,6 +5,8 @@ import android.app.Application
 import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
+import android.util.Log
+import dev.burakbey.jarvis.shizuku.ShizukuShell
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -66,5 +68,9 @@ class JarvisApp : Application() {
     override fun onCreate() {
         super.onCreate()
         CrashReporter.install(this)
+        ShizukuShell.init(this)
+        // Keys saved as plain text by earlier versions. A phone whose Keystore is broken keeps them as they are
+        // rather than failing to start.
+        runCatching { Settings(this).migrateSecrets() }.onFailure { Log.e("JarvisApp", "could not encrypt saved keys", it) }
     }
 }
