@@ -1,18 +1,23 @@
 name: Release
 
+# Builds the signed arm64 APK and publishes it as a GitHub release for ObtainX.
+# Push a tag like v0.2.0 on main to run it. No suffixes: ObtainX reads a suffix as a label.
 on:
   push:
-    tags: ['v*']
-
-permissions:
-  contents: write
-
-env:
-  LLAMA_CPP_REF: b12099
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      # Both are needed by actions/attest to sign the APK's build provenance.
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ github.ref_name }}
     steps:
       - name: Require release signing
         env:
@@ -22,8 +27,20 @@ jobs:
           HAVE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD != '' }}
           SIGNER_SHA256: ${{ vars.RELEASE_SIGNER_SHA256 }}
         run: |
-          [[ "$HAVE_KEYSTORE" == true && "$HAVE_PASSWORD" == true && "$HAVE_ALIAS" == true && "$HAVE_KEY_PASSWORD" == true ]]
-          [[ "$SIGNER_SHA256" =~ ^[[:xdigit:]]{64}$ ]]
+          # An APK under any other key can't update the installed one, so fail before building.
+          [[ "$HAVE_KEYSTORE" == true && "$HAVE_PASSWORD" == true && "$HAVE_ALIAS" == true && "$HAVE_KEY_PASSWORD" == true ]] \
+            || { echo "::error::KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD must all be set"; exit 1; }
+          [[ "$SIGNER_SHA256" =~ ^[[:xdigit:]]{64}$ ]] \
+            || { echo "::error::variable RELEASE_SIGNER_SHA256 must be 64 hex characters"; exit 1; }
+
+      - name: Version from tag
+        run: |
+          # versionCode = major*10000 + minor*100 + patch, so every higher tag gets a higher code.
+          [[ "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || { echo "::error::tag $TAG is not vX.Y.Z"; exit 1; }
+          major=$((10#${BASH_REMATCH[1]})) minor=$((10#${BASH_REMATCH[2]})) patch=$((10#${BASH_REMATCH[3]}))
+          (( minor < 100 && patch < 100 )) || { echo "::error::minor and patch must be below 100, got $TAG"; exit 1; }
+          echo "VERSION_NAME=${TAG#v}" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$((major * 10000 + minor * 100 + patch))" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@v4
 
@@ -34,25 +51,11 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Restore on-device model runtimes
-        id: llama-cache
-        uses: actions/cache/restore@v4
+      - name: Cache sherpa-onnx
+        uses: actions/cache@v4
         with:
-          path: app/src/main/jniLibs/*/libllama_server.so
-          key: llama-server-three-abis-${{ env.LLAMA_CPP_REF }}-${{ hashFiles('scripts/build-llama-android.sh') }}
-
-      - name: Build on-device model runtimes
-        id: llama-build
-        if: steps.llama-cache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        run: bash scripts/build-llama-android.sh
-
-      - name: Cache completed native builds
-        if: steps.llama-build.outcome == 'success'
-        uses: actions/cache/save@v4
-        with:
-          path: app/src/main/jniLibs/*/libllama_server.so
-          key: ${{ steps.llama-cache.outputs.cache-primary-key }}
+          path: app/libs/*.aar
+          key: sherpa-onnx-${{ hashFiles('app/build.gradle.kts') }}
 
       - name: Run tests
         run: ./gradlew testDebugUnitTest
@@ -65,26 +68,41 @@ jobs:
           JARVIS_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
-          JARVIS_KEYSTORE="$RUNNER_TEMP/release.jks" ./gradlew assembleRelease
-          python3 scripts/check-apk-abis.py release
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            cp "app/build/outputs/apk/release/app-${abi}-release.apk" "Jarvis-${GITHUB_REF_NAME}-${abi}.apk"
-          done
-          cp app/build/outputs/apk/release/app-universal-release.apk "Jarvis-${GITHUB_REF_NAME}.apk"
+          JARVIS_KEYSTORE="$RUNNER_TEMP/release.jks" ./gradlew assembleRelease \
+            -PversionName="$VERSION_NAME" -PversionCode="$VERSION_CODE"
+          rm "$RUNNER_TEMP/release.jks"
+          cp app/build/outputs/apk/release/app-release.apk "Jarvis-${TAG}-release.apk"
 
-      - name: Verify every public APK
+      - name: Verify the APK
         env:
           SIGNER_SHA256: ${{ vars.RELEASE_SIGNER_SHA256 }}
         run: |
+          apk="Jarvis-${TAG}-release.apk"
           build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
-          for apk in Jarvis-"${GITHUB_REF_NAME}"*.apk; do
-            certificates="$("$build_tools/apksigner" verify --print-certs "$apk")"
-            digest="$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' <<< "$certificates")"
-            [[ "${digest,,}" == "${SIGNER_SHA256,,}" ]]
-            [[ "$(apkanalyzer manifest debuggable "$apk")" == false ]]
-          done
+          certificates="$("$build_tools/apksigner" verify --print-certs "$apk")"
+          digest="$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' <<< "$certificates")"
+          [[ "${digest,,}" == "${SIGNER_SHA256,,}" ]] || { echo "::error::APK signer $digest is not RELEASE_SIGNER_SHA256"; exit 1; }
+          [[ "$(apkanalyzer manifest debuggable "$apk")" == false ]] || { echo "::error::APK is debuggable"; exit 1; }
+
+      # Attest before publishing. ObtainX caches an "Unverified Build" result
+      # for a version, so the attestation must exist when the release appears.
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: Jarvis-${{ github.ref_name }}-release.apk
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" Jarvis-"${GITHUB_REF_NAME}"*.apk --title "Jarvis $GITHUB_REF_NAME" --generate-notes
+        run: |
+          # Notes come from the CHANGELOG.md section "## [x.y.z]" or "## vx.y.z", if there is one.
+          awk -v v="$VERSION_NAME" '
+            /^## / { if (found) exit; found = ($2 == "[" v "]" || $2 == "v" v); next }
+            found
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          if grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
+            notes=(--notes-file "$RUNNER_TEMP/notes.md")
+          else
+            notes=(--generate-notes)
+          fi
+          gh release create "$TAG" "Jarvis-${TAG}-release.apk" --verify-tag --title "$TAG" "${notes[@]}"
