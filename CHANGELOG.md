@@ -4,6 +4,17 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [0.2.0] - Unreleased
 
+### Added
+- **Digital assistant app.** Jarvis can be picked under *Settings → Apps → Default apps → Digital assistant app*, so the assist gesture and the side key (*Advanced features → Side button → Press and hold*) start listening. The text of the app in front is handed to the agent as read-only context.
+- **Shizuku phone control.** With Shizuku running, the agent gets `shell`, `launch_intent`, `key`, `tap_xy`, `swipe` and a UI-dump screen reader, and tries a command or intent before input events and Accessibility taps. Fast commands (settings pages, media, battery, toggles, app launch) use Shizuku first and fall back to the old path. When Shizuku is off after a reboot, Jarvis says so once and uses Accessibility.
+- **Command rules.** Every agent shell command, intent and input event is checked against editable allow / confirm / deny rules (*Settings → Phone control → Command rules*). Deny wins, unmatched commands ask first, and loosening a rule needs the screen lock. Decisions go to the task log.
+- **Agent routes** counter in Settings showing how often the agent used commands versus Accessibility.
+
+### Security
+- API keys are encrypted with an Android Keystore AES-256-GCM key; existing plain keys are moved on first launch. Keys that can no longer be decrypted are listed for re-entry.
+- Backups and device-to-device transfer exclude all app data.
+- Voice model downloads are checked against a pinned SHA-256 and size before they are extracted.
+
 ### Removed
 - Termux llama-server profile and its scripts.
 - Embedded on-phone LLM runtime: the llama.cpp server, the GGUF model download, the runtime voice commands and the runtime settings.
