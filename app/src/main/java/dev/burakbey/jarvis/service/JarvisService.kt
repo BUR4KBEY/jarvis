@@ -31,6 +31,9 @@ import dev.burakbey.jarvis.agent.PhoneAgent
 import dev.burakbey.jarvis.agent.Llm
 import dev.burakbey.jarvis.agent.AgentResult
 import dev.burakbey.jarvis.agent.ChatSession
+import dev.burakbey.jarvis.agent.ToolSpec
+import dev.burakbey.jarvis.agent.obj
+import dev.burakbey.jarvis.agent.str
 import dev.burakbey.jarvis.ai.SettingsModelGate
 import dev.burakbey.jarvis.memory.MemoryStore
 import dev.burakbey.jarvis.persona.DailyGreeting
@@ -448,12 +451,15 @@ class JarvisService : Service() {
         return patterns.any { it.containsMatchIn(t) }
     }
 
-    /** Lightweight conversational path: no accessibility, screen observation or phone tools. */
+    /**
+     * Lightweight conversational path: no accessibility, screen observation or phone tools. The keyword check above
+     * misses many phone requests, so the model can hand the request to the phone agent with [USE_PHONE]; that returns null.
+     */
     private fun runChatTask(
         task: String,
         earlier: List<Pair<String, String>>,
         id: Int
-    ): AgentResult {
+    ): AgentResult? {
         val models = gate.plan(task)
         if (models.isEmpty()) {
             return AgentResult(
@@ -484,7 +490,7 @@ class JarvisService : Service() {
                 val memory = gate.memoryContext(task, profile)
                 val message = if (memory.isEmpty()) task else "$memory\n\n$task"
 
-                val session = Llm.newSession(config, CHAT_PROMPT, emptyList())
+                val session = Llm.newSession(config, CHAT_PROMPT, listOf(USE_PHONE))
 
                 session.seedHistory(earlier)
                 activeSession = session
@@ -504,6 +510,12 @@ class JarvisService : Service() {
                     session.send(message, emptyList()) { delta -> streamer?.onDelta(delta) }
                 } finally {
                     if (activeSession === session) activeSession = null
+                }
+                if (turn.toolCalls.any { it.name == USE_PHONE.name }) {
+                    dropStreamer()
+                    gate.report(profile, true)
+                    history.step(id, "Handed the request to phone control.")
+                    return null
                 }
                 if (turn.toolCalls.isNotEmpty()) {
                     lastError = "${profile.name} unexpectedly returned a tool call"
@@ -850,16 +862,20 @@ class JarvisService : Service() {
         scheduleAck(id)
         val earlier = if (locked) emptyList() else recentConversation()
         val phoneAction = type == TaskType.PHONE
+        val runPhone = {
+            withUi(true, AgentResult(false, "I'm still finishing the previous task. Please try again in a moment.")) {
+                if (!waitForUnlock(id)) return@withUi AgentResult(false, UNLOCK_PROMPT)
+                PhoneAgent(this, settings, hostFor(id), gate).run(task, earlier)
+            }
+        }
 
         worker.execute {
             val result = try {
-                if (phoneAction) {
-                    withUi(true, AgentResult(false, "I'm still finishing the previous task. Please try again in a moment.")) {
-                        if (!waitForUnlock(id)) return@withUi AgentResult(false, UNLOCK_PROMPT)
-                        PhoneAgent(this, settings, hostFor(id), gate).run(task, earlier)
-                    }
-                } else {
-                    if (waitForUnlock(id)) runChatTask(task, earlier, id) else AgentResult(false, UNLOCK_PROMPT)
+                if (phoneAction) runPhone()
+                else if (!waitForUnlock(id)) AgentResult(false, UNLOCK_PROMPT)
+                else runChatTask(task, earlier, id) ?: run {
+                    main.post { noteShizukuOff() }
+                    runPhone()
                 }
             } catch (e: Throwable) {
                 Log.e(TAG, "task failed", e)
@@ -1121,9 +1137,15 @@ class JarvisService : Service() {
         private const val TRIM_RUNNING_CRITICAL = 15 // ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
 
         private const val CHAT_PROMPT = "You are Jarvis, a helpful Android phone assistant. " +
-            "Reply naturally and concisely. " +
-            "You are in conversation mode and cannot operate the phone in this mode. " +
+            "You can't see or operate the phone yourself. When the request needs the phone (opening or changing " +
+            "anything, apps, settings, notifications, messages, calls, files, or what is on the screen), call " +
+            "use_phone instead of replying, and say nothing else. Otherwise reply naturally and concisely. " +
             "Never claim you performed a phone action."
+        private val USE_PHONE = ToolSpec(
+            "use_phone",
+            "Hand this request to phone control, which can see and operate the phone.",
+            obj("reason" to str("Why the request needs the phone, in a few words.")),
+        )
 
         enum class Phase { OFF, IDLE, LISTENING, WORKING }
 

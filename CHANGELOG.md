@@ -2,7 +2,12 @@
 
 All notable changes to this project are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [0.2.1] - Unreleased
+## [0.2.2] - Unreleased
+
+### Fixed
+- Requests the keyword check didn't recognise as phone actions ("show my notifications", "turn on do not disturb", "what's on my screen") were answered in conversation mode with "I can't do that". The conversation model now hands such requests to phone control.
+
+## [0.2.1] - 2026-12-06
 
 ### Changed
 - Jarvis trusts CA certificates the user installed on the phone (*Settings → Security → Encryption & credentials*), so a self-hosted model server behind a private CA works without a public certificate.
