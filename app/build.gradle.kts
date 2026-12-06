@@ -113,6 +113,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
+    // Screen-lock check before command rules are loosened (policy/CommandRulesActivity.kt)
+    implementation("androidx.biometric:biometric:1.1.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // Claude (official Anthropic Java SDK)
     implementation("com.anthropic:anthropic-java:2.34.0")

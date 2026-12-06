@@ -85,6 +85,11 @@
         <activity android:name=".ui.RoutinesActivity" android:exported="false" />
 
         <activity
+            android:name=".policy.CommandRulesActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".memory.MemoryActivity"
             android:exported="false" />
 
