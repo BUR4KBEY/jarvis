@@ -66,11 +66,19 @@ class KeystoreCipher(private val alias: String = "jarvis_secrets") : SecretCiphe
 /**
  * API keys and tokens, encrypted inside [prefs]. A secret called `name` lives under `secret.<name>` as
  * `base64(iv):base64(ciphertext)`. Secret names are the plain pref names they replace (e.g. `tts_openai_key`).
+ * The cipher is [ownCipher], or else [defaultCipher] read on each use so tests can swap it after a store exists.
  */
-class SecretStore(private val prefs: SharedPreferences, private val cipher: SecretCipher = defaultCipher) {
+class SecretStore(private val prefs: SharedPreferences, private val ownCipher: SecretCipher? = null) {
+    private val cipher get() = ownCipher ?: defaultCipher
+    /** Ciphertext to plaintext: every Keystore decryption is a call into another process. */
+    private val decrypted = HashMap<String, String>()
 
     /** The secret, or null when it is missing or can no longer be decrypted. Never throws. */
-    @Synchronized fun get(name: String): String? = read(name).getOrNull()
+    @Synchronized fun get(name: String): String? {
+        val stored = prefs.getString(PREFIX + name, null) ?: return null
+        decrypted[stored]?.let { return it }
+        return decrypt(stored).getOrNull()?.also { decrypted[stored] = it }
+    }
 
     fun has(name: String): Boolean = get(name) != null
 
@@ -79,11 +87,13 @@ class SecretStore(private val prefs: SharedPreferences, private val cipher: Secr
         prefs.edit().apply { write(this, name, value) }.apply()
     }
 
+    /** Names of every stored secret, readable or not. */
+    fun names(): List<String> = prefs.all.keys.filter { it.startsWith(PREFIX) }.map { it.removePrefix(PREFIX) }
+
     /** Names that are stored but can't be decrypted (key deleted, invalidated, or data restored without it). */
-    @Synchronized fun unreadable(): List<String> = prefs.all.keys
-        .filter { it.startsWith(PREFIX) }
-        .map { it.removePrefix(PREFIX) }
-        .filter { read(it).isFailure }
+    @Synchronized fun unreadable(): List<String> = prefs.all
+        .filter { (k, v) -> k.startsWith(PREFIX) && (v !is String || decrypt(v).isFailure) }
+        .keys.map { it.removePrefix(PREFIX) }
         .sorted()
 
     /** Moves plain-text entries named by [isSecret] into the store and deletes them. Safe to call every start. */
@@ -99,18 +109,15 @@ class SecretStore(private val prefs: SharedPreferences, private val cipher: Secr
         edit.apply()
     }
 
-    private fun read(name: String): Result<String?> {
-        val stored = prefs.getString(PREFIX + name, null) ?: return Result.success(null)
-        return try {
-            val (iv, ct) = stored.split(':').also { require(it.size == 2) }.map { Base64.getDecoder().decode(it) }
-            Result.success(String(cipher.decrypt(iv, ct), Charsets.UTF_8))
-        } catch (e: GeneralSecurityException) {
-            Result.failure(e)
-        } catch (e: ProviderException) {
-            Result.failure(e)
-        } catch (e: IllegalArgumentException) {
-            Result.failure(e)
-        }
+    private fun decrypt(stored: String): Result<String> = try {
+        val (iv, ct) = stored.split(':').also { require(it.size == 2) }.map { Base64.getDecoder().decode(it) }
+        Result.success(String(cipher.decrypt(iv, ct), Charsets.UTF_8))
+    } catch (e: GeneralSecurityException) {
+        Result.failure(e)
+    } catch (e: ProviderException) {
+        Result.failure(e)
+    } catch (e: IllegalArgumentException) {
+        Result.failure(e)
     }
 
     private fun write(edit: SharedPreferences.Editor, name: String, value: String?) {

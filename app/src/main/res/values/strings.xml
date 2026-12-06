@@ -207,6 +207,39 @@
     <string name="steps_load_failed">Couldn’t load the recorded steps.</string>
     <string name="no_steps">No steps were recorded for this task.</string>
     <string name="step_of">Step %1$d of %2$d\n\n%3$s</string>
+    <!-- Saved keys -->
+    <string name="voice_key_label">%1$s voice</string>
+    <string name="keys_lost">This phone’s secure key store was reset (for example when the screen lock was removed), so these saved keys can’t be read any more. Enter them again: %1$s</string>
+    <string name="forget_lost_keys">Forget them</string>
+    <!-- Shizuku -->
+    <string name="item_shizuku_title">Shizuku</string>
+    <string name="item_shizuku_sub">Faster, more reliable phone control</string>
+    <string name="shizuku_not_installed">Not installed. Gives Jarvis faster, more reliable phone control.</string>
+    <string name="shizuku_not_running">Installed, but not running</string>
+    <string name="shizuku_no_permission">Running. Allow Jarvis to use it.</string>
+    <string name="shizuku_connecting">Connecting…</string>
+    <string name="shizuku_connected">Connected</string>
+    <string name="get_shizuku">Get Shizuku</string>
+    <string name="open_shizuku">Open Shizuku</string>
+    <string name="shizuku_start_help">Shizuku stops whenever the phone restarts. To start it: Open Shizuku > Start via Wireless debugging (pair once in Developer options > Wireless debugging), or run adb shell sh /sdcard/Android/data/moe.shizuku.privileged.api/start.sh from a computer.</string>
+    <string name="toast_shizuku_grant">Allow Jarvis in the Shizuku app</string>
+    <string name="ob_shizuku_title">Faster phone control</string>
+    <string name="ob_shizuku_body">Optional. With Shizuku, Jarvis taps, types and opens apps through Android’s own shell instead of reading the screen, which is faster and more reliable.\n\nInstall Shizuku, start it, then allow Jarvis. You can skip this and set it up later in Settings.</string>
+    <!-- Digital assistant -->
+    <string name="item_assistant_title">Use Jarvis as digital assistant</string>
+    <string name="item_assistant_sub">Hold the home button or swipe up from a bottom corner to open Jarvis</string>
+    <string name="choose">Choose</string>
+    <string name="choose_jarvis">Choose Jarvis</string>
+    <string name="toast_assistant">Choose Jarvis as the digital assistant app</string>
+    <string name="assistant_samsung_hint">On Samsung: Settings > Advanced features > Side button > Press and hold > Digital assistant opens Jarvis from the side key.</string>
+    <string name="ob_assistant_title">Use Jarvis as digital assistant</string>
+    <string name="ob_assistant_body">Make Jarvis the phone’s digital assistant app, so holding the home button (or swiping up from a bottom corner) opens it from any screen.</string>
+    <!-- Settings: phone control and debug -->
+    <string name="section_control">Phone control</string>
+    <string name="settings_command_rules">Command rules</string>
+    <string name="section_debug">Debug</string>
+    <string name="agent_routes">Agent routes</string>
+    <string name="reset_routes">Reset counts</string>
     <string name="rules_title">Command rules</string>
     <string name="rules_intro">Jarvis checks every shell command against these rules before running it. Deny beats ask first, ask first beats allow, and a command no rule matches asks first. Loosening a rule needs your screen lock.</string>
     <string name="rules_test_hint">Test a command</string>

@@ -21,6 +21,10 @@ import dev.burakbey.jarvis.Settings
 import dev.burakbey.jarvis.databinding.FragmentSettingsBinding
 import dev.burakbey.jarvis.voice.Kokoro
 import dev.burakbey.jarvis.voice.Speaker
+import dev.burakbey.jarvis.agent.RouteStats
+import dev.burakbey.jarvis.policy.CommandRulesActivity
+import dev.burakbey.jarvis.shizuku.ShizukuShell
+import dev.burakbey.jarvis.shizuku.ShizukuState
 
 class SettingsFragment : Fragment() {
 
@@ -30,6 +34,8 @@ class SettingsFragment : Fragment() {
     private val refreshers = mutableListOf<() -> Unit>()
     private var preview: Speaker? = null
     private val onDownload: () -> Unit = { refreshers.forEach { it() } }
+    private var refreshShizuku: (() -> Unit)? = null
+    private val onShizuku: (ShizukuState) -> Unit = { refreshShizuku?.invoke() }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, state: Bundle?): View {
         _ui = FragmentSettingsBinding.inflate(inflater, container, false)
@@ -88,6 +94,28 @@ class SettingsFragment : Fragment() {
         // Permissions
         refreshers += Setup.bindRows(activity, ui.permissionRows, listOf(Setup.Item.MICROPHONE, Setup.Item.PHONE_CONTROL, Setup.Item.BACKGROUND))
 
+        // Phone control
+        val shizukuRow = Setup.bindRows(activity, ui.shizukuRow, listOf(Setup.Item.SHIZUKU))
+        refreshShizuku = {
+            shizukuRow()
+            // Shizuku stops on every reboot; say how to start it again.
+            ui.shizukuStartHelp.visibility = if (ShizukuShell.state == ShizukuState.NOT_RUNNING) View.VISIBLE else View.GONE
+        }.also { refreshers += it }
+        refreshers += Setup.bindRows(activity, ui.assistantRow, listOf(Setup.Item.ASSISTANT))
+        ui.commandRulesButton.setOnClickListener { startActivity(Intent(requireContext(), CommandRulesActivity::class.java)) }
+
+        // Keys the phone's key store can no longer decrypt
+        ui.forgetLostKeys.setOnClickListener {
+            settings.forgetLostKeys()
+            showLostKeys()
+        }
+
+        // Debug
+        ui.resetRouteStats.setOnClickListener {
+            RouteStats.reset(requireContext())
+            showRouteStats()
+        }
+
         // About you
         ui.notes.setText(settings.personalNotes)
         ui.appTips.setText(settings.appTips)
@@ -136,12 +164,17 @@ class SettingsFragment : Fragment() {
         super.onResume()
         Kokoro.warmUp(requireContext()) // so Preview responds quickly
         Downloads.listen(onDownload)
+        ShizukuShell.addListener(onShizuku)
         refreshers.forEach { it() }
+        // Not refreshers: those also run on every download tick, and these decrypt keys and read stats.
+        showLostKeys()
+        showRouteStats()
     }
 
     override fun onPause() {
         super.onPause()
         Downloads.unlisten(onDownload)
+        ShizukuShell.removeListener(onShizuku)
         if (_ui == null) return
         if (settings.voiceEngine == "kokoro") Kokoro.prerender(requireContext(), settings.kokoroSpeaker, settings.voiceSpeed)
         saveCloudFields()
@@ -155,7 +188,18 @@ class SettingsFragment : Fragment() {
         preview?.stop()
         preview = null
         refreshers.clear()
+        refreshShizuku = null
         _ui = null
+    }
+
+    private fun showLostKeys() {
+        val lost = settings.lostKeys()
+        ui.lostKeysCard.visibility = if (lost.isEmpty()) View.GONE else View.VISIBLE
+        ui.lostKeysText.text = getString(R.string.keys_lost, lost.joinToString(", "))
+    }
+
+    private fun showRouteStats() {
+        ui.routeStats.text = RouteStats.summary(requireContext())
     }
 
     /** The cloud voice whose settings are in the fields right now, if any. */

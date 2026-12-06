@@ -34,6 +34,7 @@ class SecretStoreTest {
         assertTrue(prefs.getString("secret.tts_openai_key", null)!!.matches(Regex("[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+")))
         assertNoPlaintext("sk-live-123456")
         assertEquals(emptyList<String>(), store.unreadable())
+        assertEquals(listOf("tts_openai_key"), store.names())
     }
 
     @Test fun overwriteReplacesValue() {
