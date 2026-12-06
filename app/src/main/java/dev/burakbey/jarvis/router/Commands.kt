@@ -24,7 +24,8 @@ sealed interface FastCommand {
     /** "open YouTube and play Despacito": search in the YouTube app, pick the first video, check that it plays. */
     data class PlayYouTube(val query: String) : FastCommand
     data class Guide(val topic: GuideTopic?, val appName: String? = null) : FastCommand
-    data class OpenSettings(val page: String, val toggleRequested: Boolean = false) : FastCommand
+    /** [on] is the requested state when [toggleRequested] ("turn off wifi"); null when unclear. */
+    data class OpenSettings(val page: String, val toggleRequested: Boolean = false, val on: Boolean? = null) : FastCommand
     data object OpenCamera : FastCommand
     data class SetAlarm(val hour: Int, val minute: Int) : FastCommand
     data class SetTimer(val seconds: Int) : FastCommand
