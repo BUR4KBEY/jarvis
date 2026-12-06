@@ -286,7 +286,7 @@ You can also run the voice pipeline against the real speech engine and models on
 ## Project structure
 
 ```
-app/src/main/java/com/jarvis/assistant/
+app/src/main/java/dev/burakbey/jarvis/
 ├── agent/
 │   ├── PhoneAgent.kt              # the agent loop, system prompt and tools
 │   ├── Llm.kt                     # ChatSession interface and connection test
