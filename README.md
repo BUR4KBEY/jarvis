@@ -49,7 +49,7 @@ Say *"Hey Jarvis, text Mum I'm on my way"* and Jarvis opens the app, finds the c
 Phone assistants can answer questions, but most of them can't use your apps for you. Jarvis can. It reads the screen through Android's accessibility service, decides what to tap and type with the AI model you choose, and keeps going until the job is done.
 
 - **Hands-free.** Wake word detection, speech recognition and the voice all run on the phone.
-- **Your choice of model.** Use Claude, OpenAI, Gemini, Groq or OpenRouter, or keep everything at home with LM Studio or Ollama.
+- **Your choice of model.** Use Claude, OpenAI, Gemini, Groq or OpenRouter, or keep everything at home with LM Studio or any OpenAI-compatible server.
 - **Works with any app.** Jarvis uses apps the way you do, so it doesn't need special integrations.
 - **Open source** under the MIT licence.
 
@@ -78,7 +78,7 @@ With phone control enabled, say or type “Jarvis, show me how to change text si
 
 Select a passage in another Android app, tap **Share → Jarvis**, and review or edit the text. Choose **Read aloud**, **Summarize**, or **Draft a reply**. You can edit and copy the result back to the original app. A shared URL is treated as text.
 
-Sharing works with the assistant switched off and without microphone or phone-control permissions. It uses your configured voice and AI mode. In **Offline** mode, reading uses the downloaded Kokoro voice and summaries and drafts use the installed on-device model. Shared passages and results stay out of task history.
+Sharing works with the assistant switched off and without microphone or phone-control permissions. It uses your configured voice and models. Shared passages and results stay out of task history.
 
 **Turn a message into a plan.** Share “Dinner Friday at 7 at Priya’s, bring the charger” and tap **Create event**. Review the title, place and packing list, confirm which Friday, and choose a local time. **Open event in calendar** opens a draft to save. **Draft packing reminder** opens a separate calendar entry 30 minutes earlier. Choose the alert and save each entry in your calendar. Planning works offline without a model. Automatic extraction recognizes common English dates and times. You can fill in every field yourself.
 
@@ -92,7 +92,7 @@ Routine steps run locally on an unlocked phone. If a step fails, Jarvis tells yo
 
 ### Many models, with backups
 - Add as many models as you like and star one as the primary.
-- **Backup models.** If the primary fails mid-task (offline, out of credit, server down), the next one takes over and is told what's already been done.
+- **Backup models.** Jarvis tries your models in their saved order, primary first. If one fails mid-task (offline, out of credit, server down), the next one takes over and is told what's already been done. A model that just failed is skipped for a while.
 - Each model has a **Test connection** button.
 
 ### Built for everyday use
@@ -116,7 +116,7 @@ Routine steps run locally on an unlocked phone. If a step fails, Jarvis tells yo
 - Android 8.0 (API 26) or newer.
 - A 64-bit ARM (`arm64-v8a`) phone. Release APKs are built for `arm64-v8a` only.
 - About 300 MB of free space: the app plus 175 MB of voice models, downloaded in the app.
-- An API key for a cloud model, **or** a computer running LM Studio or Ollama.
+- An API key for a cloud model, **or** a computer running LM Studio or another OpenAI-compatible server.
 
 ### Download and updates with ObtainX
 
@@ -206,19 +206,16 @@ The walkthrough guides you through each step and ticks it off when it's done. Yo
 |---|---|---|
 | **Claude** (Anthropic) | `claude-opus-5-5` | Uses the official Anthropic Java SDK. The *Effort* setting trades speed for care; *Low* is noticeably faster for simple tasks. |
 | **OpenAI** | `gpt-5` | Any model on your account that supports tool calling. |
-| **LM Studio** | `local-model` | Use an HTTPS reverse proxy with a certificate trusted by the phone, then enter its `/v1` URL. Pick a model that supports tool calling, such as Qwen 3 or Llama 3.1+. |
-| **Ollama** | `qwen2.5:14b` | Expose the local Ollama listener through a trusted HTTPS reverse proxy and enter its `/v1` URL. |
+| **LM Studio** | `local-model` | Use an HTTPS reverse proxy with a certificate trusted by the phone, then enter its `/v1` URL. Pick a model that supports tool calling, such as Qwen 3. |
 | **OpenRouter, Gemini, Groq, Custom** | editable | Any OpenAI-compatible `/chat/completions` endpoint with tool calling. |
 
 Small local models struggle with long, multi-step phone tasks. If results are unreliable, try a bigger model, or turn on screenshots with a vision model.
 
-## Instant commands, memory and AI modes
+## Instant commands and memory
 
-Simple commands run without the AI model, so they are fast and work offline: "open YouTube", "go back", "scroll down", "volume up", "turn on the flashlight", "pause the music", "set a timer for 5 minutes", "what time is it", "search for pizza near me". Hinglish ("YouTube kholo", "awaaz kam karo") and Devanagari Hindi work too. Anything else goes to the AI as before.
+Simple commands run without the AI model, so they are fast and work offline: "open YouTube", "go back", "scroll down", "volume up", "turn on the flashlight", "pause the music", "set a timer for 5 minutes", "what time is it", "search for pizza near me". Anything else goes to the AI as before.
 
-- **AI mode** (Settings > Assistant): *Auto* uses the on-phone model for short simple questions and cloud models for hard, current-events or Hindi ones; *Online* prefers the cloud; *Offline* never leaves the phone. Say "offline mode" / "online mode" / "automatic mode" to switch.
 - **Memory**: "when I say yt, open YouTube", "remember that I prefer short answers", "forget my wifi name", "what do you remember". Manage everything in Settings > Assistant > Memories. It stays on the phone.
-- **On-phone model**: Offline mode uses the built-in runtime. Install its model and the English recognition and Kokoro assets before going offline. Typed commands and on-screen replies are available when a speech asset is missing. For an optional HTTPS Termux profile in Auto or Online mode, see [docs/INSTALL.md](docs/INSTALL.md) for the one-time Termux setup that lets Jarvis start and restart `llama-server`.
 - Design notes and honest limits: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
 
 ## How it works
@@ -291,7 +288,7 @@ app/src/main/java/dev/burakbey/jarvis/
 │   ├── PhoneAgent.kt              # the agent loop, system prompt and tools
 │   ├── Llm.kt                     # ChatSession interface and connection test
 │   ├── AnthropicSession.kt        # Claude via the official SDK
-│   └── OpenAiCompatibleSession.kt # OpenAI, LM Studio, Ollama, OpenRouter, Gemini, Groq
+│   └── OpenAiCompatibleSession.kt # OpenAI, LM Studio, OpenRouter, Gemini, Groq
 ├── accessibility/
 │   ├── JarvisAccessibilityService.kt  # taps, typing, gestures, screenshots
 │   └── ScreenReader.kt                # screen → numbered element list
@@ -317,8 +314,8 @@ app/src/main/java/dev/burakbey/jarvis/
 
 ## Privacy and safety
 
-- **Voice privacy.** Wake detection runs on your phone. In Auto and Online modes the system speech recognizer may use its provider's servers.
-- **What gets sent:** while a task is running, the active application's accessible text (and its window image on Android 14 or newer, if you enable screenshots) goes to the model provider you chose. If you pick a cloud voice, the sentences Jarvis speaks go to that voice provider. Select Offline to keep assistant processing on-device.
+- **Voice privacy.** Wake detection runs on your phone, and so does speech recognition once its model is downloaded. Until then, Google's recognizer is used and may send audio to Google's servers.
+- **What gets sent:** while a task is running, the active application's accessible text (and its window image on Android 14 or newer, if you enable screenshots) goes to the model provider you chose. If you pick a cloud voice, the sentences Jarvis speaks go to that voice provider.
 - **Task history** stores action descriptions locally when **Remember what tasks I have done** is enabled. Related task titles can be shared with a cloud model if you enable cloud memory sharing. Replay steps stay on the device.
 - **Upgrading an existing profile.** Re-enter its API key once so Jarvis can associate the credential with the selected provider and server. Update saved HTTP model or voice URLs to HTTPS.
 - **API keys** are stored in the app's private storage and only sent to the provider they belong to.
@@ -342,10 +339,9 @@ Ideas we'd love help with:
 
 - [ ] More languages for the wake word, speech recognition and voice
 - [x] Custom wake words. In **Settings → Listening → Wake phrase**, add an English phrase or clear it to restore the default. “Hey Jarvis” and “Jarvis” also work with a custom phrase.
-- [x] 32-bit ARM and x86_64 builds
 - [x] Task history with replay of each step. Open **Home → Task history**, choose a task, and use **Previous** and **Next** to review what happened. The latest 100 saved tasks stay on your phone. You can delete individual entries, clear the history, or turn off recording in Settings.
 - [x] Per-app tips that help the model. Common apps such as WhatsApp, YouTube and Gmail have built-in tips. Add your own in **Settings → About you → Tips for apps**, one per line, e.g. `WhatsApp: the search icon is at the top right`.
-- [x] Translations of the app interface. The app is available in English and Hindi; it follows the phone's language, and on Android 13+ you can choose it per app. See [CONTRIBUTING.md](CONTRIBUTING.md#translating-the-app) to add another language.
+- [ ] Translations of the app interface. All interface text lives in string resources; see [CONTRIBUTING.md](CONTRIBUTING.md#translating-the-app) to add a language.
 
 ## Contributing
 

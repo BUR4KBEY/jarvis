@@ -180,14 +180,12 @@ class MemoryStore private constructor(context: Context) :
     }
 
     /**
-     * The memory block for a prompt. Style notes always go in. Other notes go only to models running on the phone,
-     * unless [shareWithCloud] is on.
+     * The memory block for a prompt. Style notes always go in. Other notes and past tasks only when [shareWithCloud] is on.
      */
-    fun promptContext(task: String, toLocal: Boolean, shareWithCloud: Boolean): String {
+    fun promptContext(task: String, shareWithCloud: Boolean): String {
         val style = styleFacts()
-        val shareable = toLocal || shareWithCloud
-        val relevant = if (shareable) search(task) else emptyList()
-        val tasks = if (shareable) relatedTasks(task) else emptyList()
+        val relevant = if (shareWithCloud) search(task) else emptyList()
+        val tasks = if (shareWithCloud) relatedTasks(task) else emptyList()
         return MemoryPrompt.build(style, relevant, tasks)
     }
 

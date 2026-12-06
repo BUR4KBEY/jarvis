@@ -30,7 +30,6 @@ class ContactMatcherTest {
 
     @Test fun familyWordsFindTheRightContact() {
         assertEquals(listOf(mummy), ContactMatcher.find("mom", all).matches)
-        assertEquals(listOf(mummy), ContactMatcher.find("maa", all).matches)
         assertEquals(listOf(mummy), ContactMatcher.find("mummy", all).matches)
     }
 
@@ -44,15 +43,6 @@ class ContactMatcherTest {
         assertTrue(ContactMatcher.find("zorro", all).matches.isEmpty())
         assertTrue(ContactMatcher.find("", all).matches.isEmpty())
         assertTrue(ContactMatcher.find("rahul", emptyList()).matches.isEmpty())
-    }
-
-    @Test fun devanagariNamesMatchContactsSavedInEnglish() {
-        assertEquals("rahul", Translit.toRoman("राहुल"))
-        assertEquals("priya", Translit.toRoman("प्रिया"))
-        assertEquals("sonu", Translit.toRoman("सोनू"))
-        assertEquals(listOf(priya), ContactMatcher.find("प्रिया", all).matches)
-        assertEquals(listOf(mummy), ContactMatcher.find("मम्मी", all).matches)
-        assertTrue(ContactMatcher.find("राहुल", all).ambiguous)
     }
 
     @Test fun answeringAWhichOneQuestion() {

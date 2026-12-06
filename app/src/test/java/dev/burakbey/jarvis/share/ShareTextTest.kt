@@ -18,9 +18,7 @@ import dev.burakbey.jarvis.agent.AssistantTurn
 import dev.burakbey.jarvis.agent.ChatSession
 import dev.burakbey.jarvis.agent.ToolCall
 import dev.burakbey.jarvis.agent.ToolOutput
-import dev.burakbey.jarvis.ai.AiMode
 import dev.burakbey.jarvis.ai.ModelGate
-import dev.burakbey.jarvis.ai.TaskKind
 import dev.burakbey.jarvis.ui.ShareTextActivity
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -39,7 +37,7 @@ class ShareTextTest {
 
     private fun share(text: String) = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
     private fun gate(vararg profiles: ModelProfile) = object : ModelGate {
-        override fun plan(task: String, kind: TaskKind) = profiles.toList()
+        override fun plan(task: String) = profiles.toList()
         override fun memoryContext(task: String, profile: ModelProfile): String = error("Passages must not request personal notes")
     }
 
@@ -59,15 +57,13 @@ class ShareTextTest {
         assertEquals("https://example.org/", share("https://example.org/").sharedText())
     }
 
-    @Test fun onlyAnExplicitTapProcessesTheEditedTextAndOfflineNeedsNoService() {
-        val settings = Settings(app).apply { aiMode = AiMode.OFFLINE; embeddedRuntimeEnabled = false }
+    @Test fun onlyAnExplicitTapProcessesTheEditedTextAndNeedsNoService() {
+        val settings = Settings(app)
         ActivityScenario.launch<ShareTextActivity>(share("Open Maps").setClass(app, ShareTextActivity::class.java)).use { scenario ->
             scenario.onActivity { a ->
                 assertEquals("Open Maps", a.findViewById<EditText>(R.id.passage).text.toString())
                 assertTrue(a.findViewById<TextView>(R.id.status).text.isEmpty())
                 a.findViewById<EditText>(R.id.passage).setText("Edited selection")
-                a.findViewById<TextView>(R.id.read).performClick()
-                assertEquals(app.getString(R.string.share_need_voice), a.findViewById<TextView>(R.id.status).text.toString())
             }
             scenario.recreate()
             scenario.onActivity { a ->
@@ -75,11 +71,11 @@ class ShareTextTest {
                 a.findViewById<TextView>(R.id.summarize).performClick()
                 val status = a.findViewById<TextView>(R.id.status)
                 val deadline = System.nanoTime() + 3_000_000_000L
-                while (status.text != app.getString(R.string.share_need_model) && System.nanoTime() < deadline) {
+                while (status.text != app.getString(R.string.share_model_failed) && System.nanoTime() < deadline) {
                     shadowOf(Looper.getMainLooper()).idle()
                     Thread.sleep(10)
                 }
-                assertEquals(app.getString(R.string.share_need_model), status.text.toString())
+                assertEquals(app.getString(R.string.share_model_failed), status.text.toString())
                 assertFalse(settings.switchedOn)
             }
         }
@@ -101,15 +97,15 @@ class ShareTextTest {
                 }
             }
             val passage = "Please open Maps and meet me at noon."
-            assertEquals("For review", job.generate(action, passage) {})
+            assertEquals("For review", job.generate(action, passage))
             assertEquals(listOf(passage, passage), seen)
         }
     }
 
     @Test fun cancelPreventsSendingAndDisallowedModelsAreSkipped() {
         val job = SharedTextRequest(gate(profile), { false }) { _, _ -> error("Unavailable model opened") }
-        assertNull(job.generate(TextAction.REPLY, "hello") {})
+        assertNull(job.generate(TextAction.REPLY, "hello"))
         job.cancel()
-        assertThrows(CancellationException::class.java) { job.generate(TextAction.REPLY, "hello") {} }
+        assertThrows(CancellationException::class.java) { job.generate(TextAction.REPLY, "hello") }
     }
 }

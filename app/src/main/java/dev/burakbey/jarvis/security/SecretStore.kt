@@ -133,14 +133,14 @@ class SecretStore(private val prefs: SharedPreferences, private val cipher: Secr
 
     companion object {
         private const val PREFIX = "secret."
-        private val SECRET_KEY = Regex("""p\.[^.]+\.key|tts_.+_key|runtime_key""")
+        private val SECRET_KEY = Regex("""p\.[^.]+\.key|tts_.+_key""")
 
         /** Shared by every store so the key is created once per process. Tests swap it: Robolectric has no AndroidKeyStore. */
         @VisibleForTesting var defaultCipher: SecretCipher = KeystoreCipher()
 
         /**
          * Plain pref names in the `jarvis` prefs file that hold secrets: legacy per-provider LLM keys
-         * (`p.<provider>.key`), cloud voice keys (`tts_<voice>_key`) and the embedded runtime key.
+         * (`p.<provider>.key`) and cloud voice keys (`tts_<voice>_key`).
          * Model profile keys live inside the `profiles` JSON and are moved by Settings, not here.
          */
         fun isSecretKey(prefName: String): Boolean = SECRET_KEY.matches(prefName)

@@ -15,13 +15,7 @@ import dev.burakbey.jarvis.tasks.TaskControl
 class CommandListener(private val context: Context) {
     private var recognizer: SpeechRecognizer? = null
 
-    fun listen(onResult: (String?) -> Unit) = listen(null, onResult)
-
-    /**
-     * [language] is a BCP-47 tag such as "hi-IN". Google's Hindi recognizer also understands Hinglish (English words
-     * inside Hindi sentences) and may answer in Devanagari or Roman letters; the command router accepts both.
-     */
-    fun listen(language: String?, onResult: (String?) -> Unit) {
+    fun listen(onResult: (String?) -> Unit) {
         cancel()
         if (!SpeechRecognizer.isRecognitionAvailable(context)) { onResult(null); return }
         val r = SpeechRecognizer.createSpeechRecognizer(context)
@@ -58,10 +52,6 @@ class CommandListener(private val context: Context) {
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
             .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L)
-        if (language != null) {
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, language)
-        }
         r.startListening(intent)
     }
 

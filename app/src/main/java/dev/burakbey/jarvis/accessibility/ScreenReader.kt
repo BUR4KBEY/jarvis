@@ -19,7 +19,7 @@ object ScreenReader {
     private const val MAX_ELEMENTS = 300
     private const val MAX_TEXT = 100
 
-    /** [maxElements] caps how many elements are listed. Small local models get a shorter list to keep prompts short. */
+    /** [maxElements] caps how many elements are listed, to keep prompts short. */
     fun capture(service: AccessibilityService, maxElements: Int = MAX_ELEMENTS): ScreenSnapshot {
         val elements = LinkedHashMap<Int, AccessibilityNodeInfo>()
         val out = StringBuilder()

@@ -10,13 +10,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ApplicationProvider
 import dev.burakbey.jarvis.accessibility.ScreenReader
 import dev.burakbey.jarvis.agent.SensitiveActions
-import dev.burakbey.jarvis.ai.AiMode
-import dev.burakbey.jarvis.ai.AiRouter
-import dev.burakbey.jarvis.ai.LocalServerManager
-import dev.burakbey.jarvis.ai.TaskKind
+import dev.burakbey.jarvis.ai.SettingsModelGate
 import dev.burakbey.jarvis.memory.MemoryStore
-import dev.burakbey.jarvis.runtime.EmbeddedRuntime
-import dev.burakbey.jarvis.runtime.RuntimeSocketFactory
 import dev.burakbey.jarvis.service.JarvisService
 import dev.burakbey.jarvis.tasks.TaskControl
 import org.junit.Assert.*
@@ -27,8 +22,6 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import java.io.IOException
-import java.net.InetSocketAddress
 import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
@@ -43,7 +36,6 @@ class PrivacyBoundaryTest {
         memory.clearAll()
         JarvisService.resetForTest()
         shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
-        settings.embeddedRuntimeEnabled = false
     }
 
     private fun request(service: JarvisService, task: String) = service.onStartCommand(
@@ -77,13 +69,16 @@ class PrivacyBoundaryTest {
         } finally { controller.destroy() }
     }
 
-    @Test fun offlineExcludesAllSavedServersEvenOnLoopback() {
-        for (url in listOf("https://localhost/v1", "https://192.168.1.6/v1", "https://model.example/v1")) {
-            settings.saveProfile(ModelProfile(name = url, providerId = "custom", baseUrl = url, apiKey = "", model = "test"))
-        }
-        settings.aiMode = AiMode.OFFLINE
-        val router = AiRouter(app, settings, LocalServerManager(app, settings), { memory })
-        for (kind in TaskKind.entries) assertTrue(router.plan("hello", kind).isEmpty())
+    @Test fun onlyHttpsModelsArePlannedInSavedOrderAndFailuresMoveLast() {
+        val urls = listOf("https://one.example/v1", "http://plain.example/v1", "https://two.example/v1")
+        for (url in urls) settings.saveProfile(ModelProfile(name = url, providerId = "custom", baseUrl = url, apiKey = "", model = "test"))
+        val gate = SettingsModelGate(settings) { memory }
+        val first = gate.plan("hello")
+        assertEquals(listOf("https://one.example/v1", "https://two.example/v1"), first.map { it.baseUrl })
+        gate.report(first[0], false)
+        assertEquals(listOf("https://two.example/v1", "https://one.example/v1"), gate.plan("hello").map { it.baseUrl })
+        settings.fallbackEnabled = false
+        assertEquals(listOf("https://one.example/v1"), gate.plan("hello").map { it.baseUrl })
     }
 
     @Test fun savedCredentialsRequireMatchingProviderAndOrigin() {
@@ -106,15 +101,7 @@ class PrivacyBoundaryTest {
 
     @Test fun sensitiveAndUnidentifiedControlsRequireThePersonAtTheScreen() {
         assertTrue(SensitiveActions.canNavigate("Search", false))
-        for (label in listOf("Send", "Pay now", "भेजें", "")) assertFalse(SensitiveActions.canNavigate(label, false))
+        for (label in listOf("Send", "Pay now", "")) assertFalse(SensitiveActions.canNavigate(label, false))
         assertFalse(SensitiveActions.isYes("okay but change the number first"))
-    }
-
-    @Test fun runtimeWithoutOwnedChildCannotConnect() {
-        assertEquals(dev.burakbey.jarvis.ai.ServerHealth.State.DOWN, EmbeddedRuntime.get(app).health())
-        val factory = RuntimeSocketFactory { null }
-        assertThrows(IOException::class.java) {
-            factory.createSocket().connect(InetSocketAddress.createUnresolved("localhost", 80), 500)
-        }
     }
 }

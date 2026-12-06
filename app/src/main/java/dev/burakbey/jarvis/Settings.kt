@@ -1,9 +1,7 @@
 package dev.burakbey.jarvis
 
 import android.content.Context
-import dev.burakbey.jarvis.ai.AiMode
 import dev.burakbey.jarvis.ai.Endpoints
-import okhttp3.OkHttpClient
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -25,11 +23,10 @@ val PROVIDERS = listOf(
     ProviderPreset("anthropic", "Claude (Anthropic)", ApiKind.ANTHROPIC, "https://api.anthropic.com", "claude-opus-5-5", true),
     ProviderPreset("openai", "OpenAI", ApiKind.OPENAI_COMPATIBLE, "https://api.openai.com/v1", "gpt-5", true),
     ProviderPreset("lmstudio", "LM Studio (local)", ApiKind.OPENAI_COMPATIBLE, "https://192.168.1.100:1234/v1", "local-model", false),
-    ProviderPreset("ollama", "Ollama (local)", ApiKind.OPENAI_COMPATIBLE, "https://192.168.1.100:11434/v1", "qwen2.5:14b", false),
     ProviderPreset("openrouter", "OpenRouter", ApiKind.OPENAI_COMPATIBLE, "https://openrouter.ai/api/v1", "anthropic/claude-opus-5-5", true),
     ProviderPreset("gemini", "Google Gemini", ApiKind.OPENAI_COMPATIBLE, "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash", true),
-    ProviderPreset("groq", "Groq", ApiKind.OPENAI_COMPATIBLE, "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", true),
-    ProviderPreset("custom", "Custom (OpenAI-compatible)", ApiKind.OPENAI_COMPATIBLE, "https://localhost:8080/v1", "", false),
+    ProviderPreset("groq", "Groq", ApiKind.OPENAI_COMPATIBLE, "https://api.groq.com/openai/v1", "openai/gpt-oss-120b", true),
+    ProviderPreset("custom", "Custom (OpenAI-compatible)", ApiKind.OPENAI_COMPATIBLE, "https://192.168.1.100:8080/v1", "", false),
 )
 
 /** A model the user has saved. Several can exist; one is primary, the rest are fallbacks in order. */
@@ -41,7 +38,6 @@ data class ModelProfile(
     val apiKey: String,
     val model: String,
     val effort: String = "medium",
-    internal val runtimeClient: OkHttpClient? = null,
 ) {
     val preset get() = PROVIDERS.firstOrNull { it.id == providerId } ?: PROVIDERS.last()
     fun toConfig(): ProviderConfig {
@@ -52,7 +48,7 @@ data class ModelProfile(
             !fixed && providerId != "custom" -> ""
             else -> apiKey
         }
-        return ProviderConfig(preset, url, key, model, if (preset.kind == ApiKind.ANTHROPIC) effort else "", runtimeClient)
+        return ProviderConfig(preset, url, key, model, if (preset.kind == ApiKind.ANTHROPIC) effort else "")
     }
 
     fun toJson(): JSONObject = JSONObject()
@@ -79,7 +75,6 @@ data class ProviderConfig(
     val model: String,
     /** Claude only: "low" | "medium" | "high" | "xhigh" | "max" | "" (omit). */
     val effort: String,
-    internal val runtimeClient: OkHttpClient? = null,
 )
 
 class Settings(context: Context) {
@@ -252,16 +247,6 @@ class Settings(context: Context) {
 
     // ---- Assistant behaviour ----
 
-    /** AUTO, ONLINE or OFFLINE. Controls which model answers; simple phone actions never use a model. */
-    var aiMode: AiMode
-        get() = AiMode.parse(prefs.getString("ai_mode", null))
-        set(v) = prefs.edit().putString("ai_mode", v.name).apply()
-
-    /** "en" = offline English recognizer; "hi" = Google recognizer in Hindi (also understands Hinglish). */
-    var speechLanguage: String
-        get() = prefs.getString("speech_lang", "en") ?: "en"
-        set(v) = prefs.edit().putString("speech_lang", if (v == "hi") "hi" else "en").apply()
-
     /** Ask before placing calls or sending messages. */
     var confirmSensitive: Boolean
         get() = prefs.getBoolean("confirm_sensitive", true)
@@ -271,18 +256,6 @@ class Settings(context: Context) {
     var shareMemoryWithCloud: Boolean
         get() = prefs.getBoolean("share_memory_cloud", false)
         set(v) = prefs.edit().putBoolean("share_memory_cloud", v).apply()
-
-    // ---- Local model server (llama-server in Termux) ----
-
-    /** Start the local server through Termux when it is needed and not running. */
-    var localServerAutoStart: Boolean
-        get() = prefs.getBoolean("local_autostart", true)
-        set(v) = prefs.edit().putBoolean("local_autostart", v).apply()
-
-    /** Script installed by termux/install-termux.sh. Must be an absolute path inside Termux. */
-    var termuxScriptPath: String
-        get() = prefs.getString("termux_script", DEFAULT_TERMUX_SCRIPT) ?: DEFAULT_TERMUX_SCRIPT
-        set(v) = prefs.edit().putString("termux_script", v.ifBlank { DEFAULT_TERMUX_SCRIPT }).apply()
 
     /** Local date (yyyy-MM-dd) of the last daily greeting. Kept across restarts so Jarvis greets once per day. */
     var lastGreetingDate: String?
@@ -298,32 +271,6 @@ class Settings(context: Context) {
     var rememberTasks: Boolean
         get() = prefs.getBoolean("remember_tasks", true)
         set(v) = prefs.edit().putBoolean("remember_tasks", v).apply()
-
-    // ---- On-device model runtime (llama-server shipped inside the app) ----
-
-    /** Use the model server that ships inside the app. Turn off to rely on Termux or cloud models only. */
-    var embeddedRuntimeEnabled: Boolean
-        get() = prefs.getBoolean("embedded_runtime", true)
-        set(v) = prefs.edit().putBoolean("embedded_runtime", v).apply()
-
-    /** Random key the app uses to talk to its own model server; no other app knows it. */
-    var runtimeApiKey: String
-        get() = prefs.getString("runtime_key", "") ?: ""
-        set(v) = prefs.edit().putString("runtime_key", v).apply()
-
-    /** Minutes without a request before the model is unloaded to free about 1 GB of memory. 0 = keep it loaded. */
-    var runtimeKeepWarmMinutes: Int
-        get() = prefs.getInt("runtime_keep_warm_min", 20)
-        set(v) = prefs.edit().putInt("runtime_keep_warm_min", v.coerceAtLeast(0)).apply()
-
-    /** Allow the 1 GB model download on mobile data. Off by default: it waits for Wi-Fi. */
-    var downloadModelOnMobile: Boolean
-        get() = prefs.getBoolean("model_download_mobile", false)
-        set(v) = prefs.edit().putBoolean("model_download_mobile", v).apply()
-
-    companion object {
-        const val DEFAULT_TERMUX_SCRIPT = "/data/data/com.termux/files/home/.jarvis/start-llama.sh"
-    }
 }
 
 data class CloudVoiceConfig(val id: String, val apiKey: String, val model: String, val voice: String, val baseUrl: String)

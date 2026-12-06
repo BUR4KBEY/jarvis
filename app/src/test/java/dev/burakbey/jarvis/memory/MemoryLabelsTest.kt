@@ -2,7 +2,6 @@ package dev.burakbey.jarvis.memory
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import dev.burakbey.jarvis.R
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -13,17 +12,6 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class MemoryLabelsTest {
     private val ctx get() = ApplicationProvider.getApplicationContext<Context>()
-
-    @Test @Config(qualifiers = "hi")
-    fun storedEnglishLabelsAreShownInHindi() {
-        val task = MemoryStore.Item(MemoryStore.Kind.TASK, 1, "open maps", "Completed · 23/11/2026 08:00")
-        assertEquals("पूरा हुआ · 23/11/2026 08:00", MemoryLabels.detail(ctx, task))
-        val alias = MemoryStore.Item(MemoryStore.Kind.ALIAS, 2, "\"yt\" opens YouTube", "App name")
-        assertEquals("\"yt\" से YouTube खुलता है", MemoryLabels.title(ctx, alias))
-        assertEquals("ऐप का नाम", MemoryLabels.detail(ctx, alias))
-        assertEquals("रद्द किया गया", MemoryLabels.word(ctx, "Cancelled"))
-        assertEquals("कदम 2 / 3\n\nOpened Maps.", ctx.getString(R.string.step_of, 2, 3, "Opened Maps."))
-    }
 
     @Test
     fun englishIsUnchangedAndUnknownTextPassesThrough() {
