@@ -206,7 +206,7 @@ The walkthrough guides you through each step and ticks it off when it's done. Yo
 |---|---|---|
 | **Claude** (Anthropic) | `claude-opus-5-5` | Uses the official Anthropic Java SDK. The *Effort* setting trades speed for care; *Low* is noticeably faster for simple tasks. |
 | **OpenAI** | `gpt-5` | Any model on your account that supports tool calling. |
-| **LM Studio** | `local-model` | Use an HTTPS reverse proxy with a certificate trusted by the phone, then enter its `/v1` URL. Pick a model that supports tool calling, such as Qwen 3. |
+| **LM Studio** | `local-model` | Use an HTTPS reverse proxy, then enter its `/v1` URL. Its certificate can come from your own CA: Jarvis trusts CAs installed under *Settings → Security → Encryption & credentials → Install a certificate → CA certificate*. Pick a model that supports tool calling, such as Qwen 3. |
 | **OpenRouter, Gemini, Groq, Custom** | editable | Any OpenAI-compatible `/chat/completions` endpoint with tool calling. |
 
 Small local models struggle with long, multi-step phone tasks. If results are unreliable, try a bigger model, or turn on screenshots with a vision model.

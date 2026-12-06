@@ -2,7 +2,12 @@
 
 All notable changes to this project are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [0.2.0] - Unreleased
+## [0.2.1] - Unreleased
+
+### Changed
+- Jarvis trusts CA certificates the user installed on the phone (*Settings → Security → Encryption & credentials*), so a self-hosted model server behind a private CA works without a public certificate.
+
+## [0.2.0] - 2026-12-06
 
 ### Added
 - **Digital assistant app.** Jarvis can be picked under *Settings → Apps → Default apps → Digital assistant app*, so the assist gesture and the side key (*Advanced features → Side button → Press and hold*) start listening. The text of the app in front is handed to the agent as read-only context.
