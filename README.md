@@ -114,16 +114,74 @@ Routine steps run locally on an unlocked phone. If a step fails, Jarvis tells yo
 
 ### Requirements
 - Android 8.0 (API 26) or newer.
-- An Android phone or emulator using `arm64-v8a`, `armeabi-v7a` (32-bit ARM), or `x86_64`. Choose the APK for your device, or use the universal APK if you are unsure.
+- A 64-bit ARM (`arm64-v8a`) phone. Release APKs are built for `arm64-v8a` only.
 - About 300 MB of free space: the app plus 175 MB of voice models, downloaded in the app.
 - An API key for a cloud model, **or** a computer running LM Studio or Ollama.
 
-### Download
-1. Get the latest `Jarvis-*.apk` from [**Releases**](https://github.com/judejulius/jarvis/releases).
-2. Open it on your phone. If asked, allow your browser or file manager to **install unknown apps**.
-3. Open Jarvis and follow the setup walkthrough.
+### Download and updates with ObtainX
+
+Releases are on the [releases page](https://github.com/BUR4KBEY/jarvis/releases). Each has one APK
+named `Jarvis-vX.Y.Z-release.apk`, for example `Jarvis-v0.2.0-release.apk`.
+
+[ObtainX](https://github.com/bikram-agarwal/ObtainX) installs and updates apps from GitHub releases:
+
+1. Install ObtainX ([F-Droid](https://f-droid.org/packages/dev.bikram.obtainx/) or its GitHub releases).
+2. Open **Add app** and paste `https://github.com/BUR4KBEY/jarvis` into **App source URL**.
+3. Leave **Include prereleases** off and skip the APK filter: each release has exactly one APK.
+4. Leave **Try inferring app ID from source code** on. The app ID is `dev.burakbey.jarvis`.
+5. To check the build attestation on every update, add a GitHub personal access token under
+   Settings → **Source-specific**, then set the app's **GitHub Build Verification** to **Enforce**.
+   A good release shows **Verified Build**.
+6. Add the app, install it from its page, then open Jarvis and follow the setup walkthrough.
+   If asked, allow ObtainX to **install unknown apps**.
+
+ObtainX then offers each new release as an update.
 
 > Jarvis is not on the Play Store. Google restricts apps that use the accessibility service the way Jarvis does, so it's distributed for sideloading.
+
+Each APK has a GitHub build provenance attestation, which ties the exact file to the workflow run
+that built it. To check a download yourself:
+
+```sh
+gh attestation verify Jarvis-v0.2.0-release.apk --repo BUR4KBEY/jarvis
+```
+
+### Release signing setup (maintainer)
+
+The [Release](.github/workflows/release.yml) workflow refuses to build until all of this is set.
+
+1. Create the release key once and keep the file and its passwords in 1Password. Losing it means
+   installed apps can't be updated.
+
+   ```sh
+   keytool -genkeypair -v -keystore jarvis-release.jks -keyalg RSA -keysize 4096 -validity 10000 -alias jarvis
+   ```
+
+2. Store it as repository secrets:
+
+   ```sh
+   base64 -w0 jarvis-release.jks | gh secret set KEYSTORE_BASE64 -R BUR4KBEY/jarvis
+   gh secret set KEYSTORE_PASSWORD -R BUR4KBEY/jarvis
+   gh secret set KEY_ALIAS -R BUR4KBEY/jarvis      # jarvis
+   gh secret set KEY_PASSWORD -R BUR4KBEY/jarvis
+   ```
+
+3. Store the certificate's SHA-256 (shown by `keytool -list -v -keystore jarvis-release.jks -alias jarvis`)
+   with the colons removed. The workflow checks every APK against it:
+
+   ```sh
+   gh variable set RELEASE_SIGNER_SHA256 -R BUR4KBEY/jarvis --body <64 hex characters>
+   ```
+
+4. Enable Actions on the fork (the **Actions** tab).
+5. Tag a commit on `main` as `vX.Y.Z` and push the tag, for example
+   `git tag v0.2.0 && git push origin v0.2.0`. The workflow runs the tests, builds the arm64 APK,
+   signs, verifies and attests it, and publishes the release with the matching `CHANGELOG.md`
+   section as notes.
+
+Tag rules: only `vX.Y.Z`, with no suffix, because ObtainX reads a suffix as a label. The
+versionCode is `X*10000 + Y*100 + Z`, so `Y` and `Z` must stay below 100, and each release needs
+a higher tag than the last.
 
 ## First-time setup
 
@@ -213,7 +271,7 @@ You need **JDK 17+** and the **Android SDK** (API 35). Android Studio provides b
 git clone https://github.com/judejulius/jarvis.git
 cd jarvis
 ./gradlew assembleDebug        # the first build downloads sherpa-onnx (50 MB)
-adb install -r app/build/outputs/apk/debug/app-universal-debug.apk
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 Run the tests:
