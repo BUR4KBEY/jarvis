@@ -21,6 +21,8 @@ import dev.burakbey.jarvis.R
 import dev.burakbey.jarvis.Settings
 import dev.burakbey.jarvis.accessibility.JarvisAccessibilityService
 import dev.burakbey.jarvis.agent.SensitiveActions
+import dev.burakbey.jarvis.agent.Route
+import dev.burakbey.jarvis.agent.RouteStats
 import dev.burakbey.jarvis.apps.AppAction
 import dev.burakbey.jarvis.apps.ScreenItem
 import dev.burakbey.jarvis.apps.YouTubeAction
@@ -31,6 +33,9 @@ import dev.burakbey.jarvis.contacts.PermissionActivity
 import dev.burakbey.jarvis.contacts.PhoneNumber
 import dev.burakbey.jarvis.memory.MemoryStore
 import dev.burakbey.jarvis.memory.SensitiveFilter
+import dev.burakbey.jarvis.shizuku.ExecResult
+import dev.burakbey.jarvis.shizuku.ShellActions
+import dev.burakbey.jarvis.shizuku.ShizukuShell
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -85,14 +90,19 @@ class FastActionExecutor(
      */
     fun execute(cmd: FastCommand, asker: ((String) -> String?)? = null): Result = execute(cmd, {}, { true }, asker)
 
-    fun execute(cmd: FastCommand, recordStep: (String) -> Unit, canAct: () -> Boolean = { true }, asker: ((String) -> String?)?): Result = try {
-        if (!canAct()) Result(true, false, "Task stopped.") else run(cmd, recordStep, canAct, asker)
-    } catch (e: SecurityException) {
-        Log.w(TAG, "${cmd.javaClass.simpleName} not permitted", e)
-        Result(true, false, "Android didn't allow that.")
-    } catch (e: Exception) {
-        Log.w(TAG, "${cmd.javaClass.simpleName} failed", e)
-        Result(true, false, "Sorry, that didn't work.")
+    fun execute(cmd: FastCommand, recordStep: (String) -> Unit, canAct: () -> Boolean = { true }, asker: ((String) -> String?)?): Result {
+        shellUsed.set(false)
+        val result = try {
+            if (!canAct()) Result(true, false, "Task stopped.") else run(cmd, recordStep, canAct, asker)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "${cmd.javaClass.simpleName} not permitted", e)
+            Result(true, false, "Android didn't allow that.")
+        } catch (e: Exception) {
+            Log.w(TAG, "${cmd.javaClass.simpleName} failed", e)
+            Result(true, false, "Sorry, that didn't work.")
+        }
+        if (result.handled) RouteStats.record(app, if (shellUsed.get() == true) Route.FAST_SHELL else Route.FAST_FALLBACK)
+        return result
     }
 
     private fun run(cmd: FastCommand, recordStep: (String) -> Unit, canAct: () -> Boolean, asker: ((String) -> String?)?): Result = when (cmd) {
@@ -103,10 +113,7 @@ class FastActionExecutor(
             else launchApp(entry, "package", canAct, requireForeground = true)
         }
         is FastCommand.Press -> press(cmd.key)
-        is FastCommand.Scroll -> withPhoneControl { svc ->
-            val msg = svc.scroll(null, cmd.direction)
-            Result(true, !msg.contains("failed"), if (msg.contains("failed")) "I couldn't scroll." else "Scrolled ${cmd.direction}.")
-        }
+        is FastCommand.Scroll -> scroll(cmd.direction)
         is FastCommand.Volume -> volume(cmd)
         is FastCommand.Flashlight -> flashlight(cmd)
         is FastCommand.Media -> media(cmd.action)
@@ -152,14 +159,18 @@ class FastActionExecutor(
             val msg = try { svc.typeText(null, cmd.text, false) } catch (e: IllegalStateException) { e.message ?: "No text field is focused." }
             Result(true, msg.startsWith("Typed"), if (msg.startsWith("Typed")) "Typed it." else msg)
         }
-        FastCommand.Screenshot -> withPhoneControl { svc ->
-            val msg = svc.pressKey("screenshot")
-            Result(true, msg.startsWith("Pressed"), if (msg.startsWith("Pressed")) "Taking a screenshot." else "I couldn't take a screenshot.")
-        }
-        FastCommand.LockScreen -> withPhoneControl { svc ->
-            val msg = svc.pressKey("lock")
-            Result(true, msg.startsWith("Pressed"), if (msg.startsWith("Pressed")) "Locking the screen." else "I couldn't lock the screen.")
-        }
+        FastCommand.Screenshot ->
+            if (sh(SCREENSHOT_KEY)) Result(true, true, "Taking a screenshot.")
+            else withPhoneControl { svc ->
+                val msg = svc.pressKey("screenshot")
+                Result(true, msg.startsWith("Pressed"), if (msg.startsWith("Pressed")) "Taking a screenshot." else "I couldn't take a screenshot.")
+            }
+        FastCommand.LockScreen ->
+            if (sh(LOCK_KEY)) Result(true, true, "Locking the screen.")
+            else withPhoneControl { svc ->
+                val msg = svc.pressKey("lock")
+                Result(true, msg.startsWith("Pressed"), if (msg.startsWith("Pressed")) "Locking the screen." else "I couldn't lock the screen.")
+            }
         is FastCommand.Ask -> ask(cmd.kind)
     }
 
@@ -201,6 +212,13 @@ class FastActionExecutor(
     private fun launchApp(entry: AppEntry, how: String, canAct: () -> Boolean, requireForeground: Boolean = false): Result {
         val svc = a11y
         if (!canAct()) return Result(true, false, "Task stopped.")
+        // -W waits until the activity is shown and reports "Status: ok", which confirms it came to the front.
+        val component = entry.activity?.let { "${entry.packageName}/$it" }
+        if (component != null && shell("am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n ${ShellActions.quote(component)}") {
+                ShellActions.amStarted(it) && "Status: ok" in it.stdout
+            } != null) {
+            return Result(true, true, "Opened ${entry.label}.", entry, how)
+        }
         val started = if (svc != null) svc.openPackage(entry.packageName, entry.activity) else startLaunchIntent(entry.packageName)
         if (!started) return Result(true, false, "I couldn't open ${entry.label}.", entry, how)
         if (svc == null) {
@@ -218,9 +236,7 @@ class FastActionExecutor(
 
     // ---- Navigation and screen ----
 
-    private fun press(key: String): Result = withPhoneControl { svc ->
-        val msg = svc.pressKey(key)
-        val ok = msg.startsWith("Pressed")
+    private fun press(key: String): Result {
         val say = when (key) {
             "back" -> "Going back."
             "home" -> "Home."
@@ -229,7 +245,28 @@ class FastActionExecutor(
             "quick_settings" -> "Quick settings."
             else -> "Done."
         }
-        Result(true, ok, if (ok) say else "I couldn't do that.")
+        PRESS_COMMANDS[key]?.let { if (sh(it)) return Result(true, true, say) }
+        return withPhoneControl { svc ->
+            val ok = svc.pressKey(key).startsWith("Pressed")
+            Result(true, ok, if (ok) say else "I couldn't do that.")
+        }
+    }
+
+    private fun scroll(direction: String): Result {
+        val m = app.resources.displayMetrics
+        val (w, h) = m.widthPixels to m.heightPixels
+        // "down" reveals content further down, so the finger moves up.
+        val swipe = when (direction) {
+            "down" -> "${w / 2} ${h * 7 / 10} ${w / 2} ${h * 3 / 10}"
+            "up" -> "${w / 2} ${h * 3 / 10} ${w / 2} ${h * 7 / 10}"
+            "right" -> "${w * 8 / 10} ${h / 2} ${w * 2 / 10} ${h / 2}"
+            else -> "${w * 2 / 10} ${h / 2} ${w * 8 / 10} ${h / 2}"
+        }
+        if (sh("input swipe $swipe 300")) return Result(true, true, "Scrolled $direction.")
+        return withPhoneControl { svc ->
+            val msg = svc.scroll(null, direction)
+            Result(true, !msg.contains("failed"), if (msg.contains("failed")) "I couldn't scroll." else "Scrolled $direction.")
+        }
     }
 
     private inline fun withPhoneControl(block: (JarvisAccessibilityService) -> Result): Result {
@@ -289,8 +326,16 @@ class FastActionExecutor(
             MediaAction.NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
             MediaAction.PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
         }
-        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
-        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+        val verb = when (action) {
+            MediaAction.PLAY -> "play"
+            MediaAction.PAUSE -> "pause"
+            MediaAction.NEXT -> "next"
+            MediaAction.PREVIOUS -> "previous"
+        }
+        if (!sh("cmd media_session dispatch $verb")) {
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+        }
         return when (action) {
             MediaAction.PAUSE ->
                 if (waitUntil(900) { !am.isMusicActive }) Result(true, true, "Paused.")
@@ -324,6 +369,7 @@ class FastActionExecutor(
     }
 
     private fun openSettings(cmd: FastCommand.OpenSettings): Result {
+        if (cmd.toggleRequested && cmd.on != null) TOGGLES[cmd.page]?.let { toggle(it, cmd.on)?.let { r -> return r } }
         val action = when (cmd.page) {
             "wifi" -> AndroidSettings.ACTION_WIFI_SETTINGS
             "bluetooth" -> AndroidSettings.ACTION_BLUETOOTH_SETTINGS
@@ -349,6 +395,16 @@ class FastActionExecutor(
             cmd.toggleRequested -> Result(true, true, "Android doesn't let apps switch $name directly, so I opened its settings.")
             else -> Result(true, true, "Opening $name settings.")
         }
+    }
+
+    /** Switches [t] through Shizuku. Null when Shizuku isn't available or refused, so the settings page opens instead. */
+    private fun toggle(t: Toggle, on: Boolean): Result? {
+        if (!sh(if (on) t.on else t.off)) return null
+        val state = if (on) "on" else "off"
+        val query = t.query ?: return Result(true, true, "${t.name} $state.")
+        val confirmed = waitUntil(3_000) { shell(query)?.stdout?.trim()?.let { (it != "0") == on } == true }
+        return if (confirmed) Result(true, true, "${t.name} $state.")
+        else Result(true, false, "I asked Android to turn ${t.name} $state, but I couldn't confirm it changed.")
     }
 
     private fun setAlarm(cmd: FastCommand.SetAlarm): Result {
@@ -497,8 +553,9 @@ class FastActionExecutor(
         QueryKind.DATE -> Result(true, true, "Today is ${SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(Date())}.")
         QueryKind.BATTERY -> {
             val bm = app.getSystemService(BatteryManager::class.java)
-            val level = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-            Result(true, true, "Battery is at $level percent${if (bm.isCharging) " and charging" else ""}.")
+            val (level, charging) = shell("dumpsys battery")?.let { parseBattery(it.stdout) }
+                ?: (bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) to bm.isCharging)
+            Result(true, true, "Battery is at $level percent${if (charging) " and charging" else ""}.")
         }
     }
 
@@ -563,6 +620,9 @@ class FastActionExecutor(
     // ---- helpers ----
 
     private fun startIntent(intent: Intent): Boolean {
+        // The shell user can't start Jarvis's own unexported activities.
+        if (intent.component?.packageName != app.packageName &&
+            shell("am start ${ShellActions.quote(intent.toUri(Intent.URI_INTENT_SCHEME))}", ShellActions::amStarted) != null) return true
         a11y?.let { return it.launch(intent) }
         return try {
             app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -574,9 +634,55 @@ class FastActionExecutor(
         }
     }
 
+    /** Set on the calling thread when a Shizuku command did (part of) the current action. */
+    private val shellUsed = ThreadLocal<Boolean>()
+
+    /** Runs a fixed command through Shizuku. Null when Shizuku isn't connected or [ok] rejects the result. */
+    private fun shell(cmd: String, ok: (ExecResult) -> Boolean = { it.exitCode == 0 }): ExecResult? {
+        if (!ShizukuShell.isConnected) return null
+        val result = ShizukuShell.exec(cmd) ?: return null
+        // Only the command name: arguments can hold what the user said.
+        Log.i(TAG, "shell ${cmd.substringBefore(' ')} exit=${result.exitCode}")
+        return result.takeIf(ok)?.also { shellUsed.set(true) }
+    }
+
+    private fun sh(cmd: String) = shell(cmd) != null
+
+    private class Toggle(val on: String, val off: String, val query: String?, val name: String)
+
     companion object {
         private const val TAG = "FastAction"
         private const val APP_CACHE_MS = 30_000L
         private const val FOREGROUND_WAIT_MS = 3_000L
+
+        private const val SCREENSHOT_KEY = "input keyevent KEYCODE_SYSRQ"
+        private const val LOCK_KEY = "input keyevent KEYCODE_SLEEP"
+        private val PRESS_COMMANDS = mapOf(
+            "back" to "input keyevent KEYCODE_BACK",
+            "home" to "input keyevent KEYCODE_HOME",
+            "recents" to "input keyevent KEYCODE_APP_SWITCH",
+            "notifications" to "cmd statusbar expand-notifications",
+            "quick_settings" to "cmd statusbar expand-settings",
+        )
+        /** `query` prints 0 when the setting is off. Mobile data has no single global setting to check. */
+        private val TOGGLES = mapOf(
+            "wifi" to Toggle("svc wifi enable", "svc wifi disable", "settings get global wifi_on", "Wi-Fi"),
+            "bluetooth" to Toggle("svc bluetooth enable", "svc bluetooth disable", "settings get global bluetooth_on", "Bluetooth"),
+            "airplane" to Toggle("cmd connectivity airplane-mode enable", "cmd connectivity airplane-mode disable",
+                "settings get global airplane_mode_on", "Airplane mode"),
+            "location" to Toggle("cmd location set-location-enabled true", "cmd location set-location-enabled false",
+                "settings get secure location_mode", "Location"),
+            "data" to Toggle("svc data enable", "svc data disable", null, "Mobile data"),
+        )
+
+        private val BATTERY_FIELD = Regex("""^\s*(level|scale|status): (\d+)\s*$""", RegexOption.MULTILINE)
+
+        /** Percent and "charging" from `dumpsys battery`, or null if the output doesn't have them. */
+        internal fun parseBattery(dump: String): Pair<Int, Boolean>? {
+            val fields = BATTERY_FIELD.findAll(dump).associate { it.groupValues[1] to it.groupValues[2].toInt() }
+            val level = fields["level"] ?: return null
+            val scale = fields["scale"]?.takeIf { it > 0 } ?: 100
+            return level * 100 / scale to (fields["status"] == BatteryManager.BATTERY_STATUS_CHARGING)
+        }
     }
 }

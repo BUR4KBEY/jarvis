@@ -51,6 +51,8 @@ import dev.burakbey.jarvis.router.FastCommandRouter
 import dev.burakbey.jarvis.router.MemoryIntent
 import dev.burakbey.jarvis.router.MemoryIntentParser
 import dev.burakbey.jarvis.router.PhraseCorrector
+import dev.burakbey.jarvis.shizuku.ShizukuShell
+import dev.burakbey.jarvis.shizuku.ShizukuState
 import dev.burakbey.jarvis.util.LatencyTrace
 import dev.burakbey.jarvis.voice.ReplyStreamer
 import dev.burakbey.jarvis.voice.Kokoro
@@ -104,6 +106,9 @@ class JarvisService : Service() {
 
     /** Something honest to say with the next reply ("part of the earlier task was already done"). */
     private var pendingNote: String? = null
+
+    /** Whether this service already said that Shizuku is off. Said once per service lifetime. */
+    private var shizukuOffSaid = false
 
     /** The streamed spoken reply of the chat task [first], if one is in progress. Touched only on the main thread, except when set. */
     @Volatile private var streamerFor: Pair<Int, ReplyStreamer>? = null
@@ -712,6 +717,7 @@ class JarvisService : Service() {
         val id = idCounter.incrementAndGet()
         board.start(id, task, type)
         val keep = !routineRequest && !locked && memoryIntent == null && fast !is FastCommand.TypeText && fast !is FastCommand.Dial && fast !is FastCommand.CallContact
+        if (type == TaskType.PHONE) noteShizukuOff()
         if (keep) history.start(id, task, forContext = type != TaskType.INSTANT)
         if (type != TaskType.INSTANT) {
             taskId = id
@@ -811,6 +817,18 @@ class JarvisService : Service() {
     }
 
     /**
+     * Phone tasks fall back to Accessibility when Shizuku is installed but stopped (after a reboot, say). The next
+     * reply mentions it, once per service lifetime.
+     */
+    private fun noteShizukuOff() {
+        if (shizukuOffSaid || JarvisAccessibilityService.instance == null) return
+        val shizuku = ShizukuShell.state
+        if (shizuku != ShizukuState.NOT_RUNNING && shizuku != ShizukuState.NO_PERMISSION) return
+        shizukuOffSaid = true
+        pendingNote = listOfNotNull(pendingNote, SHIZUKU_OFF).joinToString(" ")
+    }
+
+    /**
      * If the user repeats a failed "open <name>" with the correct app name, the first name was probably a mis-hearing.
      * It is saved so it works next time, but only when the two names plausibly sound alike (so "open maps" after a
      * failed "open whtsup" never teaches that whtsup means Maps).
@@ -838,7 +856,7 @@ class JarvisService : Service() {
                 if (phoneAction) {
                     withUi(true, AgentResult(false, "I'm still finishing the previous task. Please try again in a moment.")) {
                         if (!waitForUnlock(id)) return@withUi AgentResult(false, UNLOCK_PROMPT)
-                        PhoneAgent(settings, hostFor(id), gate).run(task, earlier)
+                        PhoneAgent(this, settings, hostFor(id), gate).run(task, earlier)
                     }
                 } else {
                     if (waitForUnlock(id)) runChatTask(task, earlier, id) else AgentResult(false, UNLOCK_PROMPT)
@@ -1080,6 +1098,7 @@ class JarvisService : Service() {
 
     companion object {
         private const val UNLOCK_PROMPT = "Please unlock your phone to continue."
+        private const val SHIZUKU_OFF = "Shizuku is off, so I'll use phone control instead."
         private const val TAG = "JarvisService"
         private const val CHANNEL = "jarvis"
         private const val NOTIFICATION_ID = 1

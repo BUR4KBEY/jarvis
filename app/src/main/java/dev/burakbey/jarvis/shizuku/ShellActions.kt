@@ -32,5 +32,12 @@ object ShellActions {
         }.getOrNull()
     }
 
+    /** [arg] as a single `sh` word: single-quoted, embedded quotes escaped. */
+    fun quote(arg: String): String = "'" + arg.replace("'", "'\\''") + "'"
+
+    /** Whether an `am start` run actually started something; `am` reports some failures with exit code 0. */
+    fun amStarted(result: ExecResult): Boolean =
+        result.exitCode == 0 && "Error" !in result.stdout && "Error" !in result.stderr && "Exception" !in result.stderr
+
     private fun ok(cmd: String) = ShizukuShell.exec(cmd)?.exitCode == 0
 }

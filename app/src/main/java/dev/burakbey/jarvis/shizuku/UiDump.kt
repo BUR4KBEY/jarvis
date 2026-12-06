@@ -14,8 +14,21 @@ object UiDump {
     private const val MAX_TEXT = 100
     private val BOUNDS = Regex("""\[(-?\d+),(-?\d+)]\[(-?\d+),(-?\d+)]""")
 
-    /** A listed element: [line] is its entry in the text, ([x], [y]) its center for tapping. */
-    data class Element(val id: Int, val x: Int, val y: Int, val line: String)
+    /**
+     * A listed element: [line] is its entry in the text, ([x], [y]) its center for tapping, [label] its text or
+     * description, and [left]..[bottom] its bounds in screen pixels.
+     */
+    data class Element(
+        val id: Int,
+        val x: Int,
+        val y: Int,
+        val line: String,
+        val label: String,
+        val left: Int,
+        val top: Int,
+        val right: Int,
+        val bottom: Int,
+    )
 
     class Screen(val text: String, val elements: List<Element>, val foregroundPackage: String?)
 
@@ -89,7 +102,7 @@ object UiDump {
                 if (flags.isNotEmpty()) append(" {").append(flags.joinToString(",")).append('}')
                 append(" @(").append(x).append(',').append(y).append(')')
             }
-            elements += Element(id, x, y, line)
+            elements += Element(id, x, y, line, text.ifBlank { desc }, left, top, right, bottom)
             out.append("  ".repeat(depth.coerceAtMost(8))).append(line).append('\n')
             childDepth = depth + 1
         }

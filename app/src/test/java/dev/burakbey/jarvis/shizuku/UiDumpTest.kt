@@ -37,7 +37,11 @@ class UiDumpTest {
             screen.text,
         )
         assertEquals("com.example", screen.foregroundPackage)
-        assertEquals(UiDump.Element(3, 980, 300, "[3] Button \"Send\" desc=\"Send message\" id=send {click} @(980,300)"), screen.elements[2])
+        assertEquals(
+            UiDump.Element(3, 980, 300, "[3] Button \"Send\" desc=\"Send message\" id=send {click} @(980,300)", "Send", 900, 250, 1060, 350),
+            screen.elements[2],
+        )
+        assertEquals("Send message", UiDump.parse(xml.replace("text=\"Send\"", "text=\"\""), 1080, 2340, "x").elements[2].label)
     }
 
     @Test

@@ -83,8 +83,9 @@ class FastCommandRouterTest {
 
     @Test fun settingsPages() {
         assertEquals(FastCommand.OpenSettings("wifi"), p("open wifi settings"))
-        assertEquals(FastCommand.OpenSettings("wifi", true), p("turn on wifi"))
-        assertEquals(FastCommand.OpenSettings("airplane", true), p("turn off airplane mode"))
+        assertEquals(FastCommand.OpenSettings("wifi", true, on = true), p("turn on wifi"))
+        assertEquals(FastCommand.OpenSettings("airplane", true, on = false), p("turn off airplane mode"))
+        assertEquals(FastCommand.OpenSettings("bluetooth", true, on = false), p("disable bluetooth"))
     }
 
     @Test fun cameraScreenshotLock() {

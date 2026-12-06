@@ -234,7 +234,9 @@ object FastCommandRouter {
         val mentionsSettings = "settings" in words || "setting" in words
         if (mentionsSettings) return FastCommand.OpenSettings(page)
         if (page in TOGGLE_PAGES && words.all { it in TOGGLE_OK } && words.any { it in ON_WORDS || it in OFF_WORDS || it == "enable" || it == "disable" }) {
-            return FastCommand.OpenSettings(page, toggleRequested = true)
+            val on = words.any { it in ON_WORDS }
+            val off = words.any { it in OFF_WORDS }
+            return FastCommand.OpenSettings(page, toggleRequested = true, on = if (on == off) null else on)
         }
         return null
     }
