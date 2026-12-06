@@ -80,9 +80,12 @@ jobs:
           apk="Jarvis-${TAG}-release.apk"
           build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           certificates="$("$build_tools/apksigner" verify --print-certs "$apk")"
-          digest="$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' <<< "$certificates")"
+          # Older apksigner prints "Signer #1 certificate …", 36+ prints "V2 Signer: certificate …".
+          # Every signer must be the pinned key, so all distinct digests must reduce to exactly that one.
+          digest="$(grep -oiE 'certificate SHA-256 digest: [0-9a-f]{64}' <<< "$certificates" | awk '{print tolower($NF)}' | sort -u | paste -sd' ')"
           [[ "${digest,,}" == "${SIGNER_SHA256,,}" ]] || { echo "::error::APK signer $digest is not RELEASE_SIGNER_SHA256"; exit 1; }
-          [[ "$(apkanalyzer manifest debuggable "$apk")" == false ]] || { echo "::error::APK is debuggable"; exit 1; }
+          apkanalyzer="$(command -v apkanalyzer || echo "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer")"
+          [[ "$("$apkanalyzer" manifest debuggable "$apk")" == false ]] || { echo "::error::APK is debuggable"; exit 1; }
 
       # Attest before publishing. ObtainX caches an "Unverified Build" result
       # for a version, so the attestation must exist when the release appears.
