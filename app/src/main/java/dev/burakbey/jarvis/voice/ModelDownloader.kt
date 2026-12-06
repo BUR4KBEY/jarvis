@@ -9,19 +9,20 @@ import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.security.MessageDigest
 
 /** Downloads and unpacks the on-device voice models. */
 object ModelDownloader {
 
     /** The "Hey Jarvis" keyword model: a 17 MB download, of which only ~5 MB of int8 files are kept. */
     fun downloadWakeWord(context: Context, progress: (Int) -> Unit) {
-        download(context, WakeModel.URL, WakeModel.dir(context), progress, ::openTarBz2)
+        download(context, WakeModel.URL, WakeModel.SHA256, WakeModel.SIZE, WakeModel.dir(context), progress, ::openTarBz2)
         prune(WakeModel.dir(context), WakeModel.KEEP_FILES)
     }
 
     /** Offline speech recognition for commands (57 MB download). */
     fun downloadSpeech(context: Context, progress: (Int) -> Unit) {
-        download(context, SpeechModel.URL, SpeechModel.dir(context), progress, ::openTarBz2)
+        download(context, SpeechModel.URL, SpeechModel.SHA256, SpeechModel.SIZE, SpeechModel.dir(context), progress, ::openTarBz2)
         prune(SpeechModel.dir(context), SpeechModel.KEEP_FILES)
     }
 
@@ -31,38 +32,57 @@ object ModelDownloader {
 
     /** The ~100 MB Kokoro voice. */
     fun downloadKokoro(context: Context, progress: (Int) -> Unit) =
-        download(context, Kokoro.MODEL_URL, Kokoro.modelDir(context), progress, ::openTarBz2)
+        download(context, Kokoro.MODEL_URL, Kokoro.MODEL_SHA256, Kokoro.MODEL_SIZE, Kokoro.modelDir(context), progress, ::openTarBz2)
 
     private fun download(
         context: Context,
         url: String,
+        sha256: String,
+        size: Long,
+        target: File,
+        progress: (Int) -> Unit,
+        open: (InputStream) -> ArchiveInputStream<*>,
+    ) = install(url, sha256, size, File(context.cacheDir, target.name + ".download"), target, progress, open)
+
+    /**
+     * Downloads [url] to [tmp] and unpacks it into [target] only if it is exactly [size] bytes with the
+     * pinned [sha256]; a tampered or truncated archive never reaches the model directory.
+     */
+    internal fun install(
+        url: String,
+        sha256: String,
+        size: Long,
+        tmp: File,
         target: File,
         progress: (Int) -> Unit,
         open: (InputStream) -> ArchiveInputStream<*>,
     ) {
-        val tmp = File(context.cacheDir, target.name + ".download")
-        OkHttpClient().newCall(Request.Builder().url(url).build()).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("Download failed: HTTP ${resp.code}")
-            val body = resp.body ?: throw IOException("Empty download")
-            val total = body.contentLength()
-            body.byteStream().use { input ->
-                tmp.outputStream().use { out ->
-                    val buf = ByteArray(64 * 1024)
-                    var done = 0L
-                    var last = -1
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                        done += n
-                        // The last 10% of the bar covers unpacking.
-                        val pct = if (total > 0) (done * 90 / total).toInt() else 0
-                        if (pct != last) { last = pct; progress(pct) }
+        val digest = MessageDigest.getInstance("SHA-256")
+        try {
+            OkHttpClient().newCall(Request.Builder().url(url).build()).execute().use { resp ->
+                if (!resp.isSuccessful) throw IOException("Download failed: HTTP ${resp.code}")
+                val body = resp.body ?: throw IOException("Empty download")
+                body.byteStream().use { input ->
+                    tmp.outputStream().use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        var done = 0L
+                        var last = -1
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            done += n
+                            if (done > size) throw IOException("Download is larger than expected")
+                            digest.update(buf, 0, n)
+                            out.write(buf, 0, n)
+                            // The last 10% of the bar covers unpacking.
+                            val pct = (done * 90 / size).toInt()
+                            if (pct != last) { last = pct; progress(pct) }
+                        }
                     }
                 }
             }
-        }
-        try {
+            val actual = digest.digest().joinToString("") { "%02x".format(it) }
+            if (actual != sha256) throw IOException("Download is corrupt (sha256 $actual)")
             unpack(tmp, target, open)
         } finally {
             tmp.delete()
