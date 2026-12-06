@@ -7,11 +7,11 @@ plugins {
 }
 
 android {
-    namespace = "com.jarvis.assistant"
+    namespace = "dev.burakbey.jarvis"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.jarvis.assistant"
+        applicationId = "dev.burakbey.jarvis"
         minSdk = 26
         targetSdk = 35
         versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 1
