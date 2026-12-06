@@ -44,6 +44,7 @@ android {
 
     buildFeatures {
         viewBinding = true
+        aidl = true // shizuku/IShellService.aidl
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -119,6 +120,9 @@ dependencies {
     // downloaded on the first build (too big to keep in git).
     implementation(files(sherpaAar).builtBy(fetchSherpaOnnx))
     implementation("org.apache.commons:commons-compress:1.27.1")
+    // Shell-user commands (input, screencap, uiautomator) through the Shizuku app
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
