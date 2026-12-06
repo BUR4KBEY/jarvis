@@ -34,6 +34,8 @@
         <!-- AssistantRole.requestIntent: the settings page that picks the digital assistant app -->
         <intent><action android:name="android.settings.VOICE_INPUT_SETTINGS" /></intent>
         <intent><action android:name="android.settings.MANAGE_DEFAULT_APPS_SETTINGS" /></intent>
+        <!-- ShizukuShell tells "Shizuku not installed" from "not running" -->
+        <package android:name="moe.shizuku.privileged.api" />
     </queries>
 
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
@@ -160,5 +162,14 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+
+        <!-- Receives the Shizuku binder (shizuku/ShizukuShell.kt) -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
     </application>
 </manifest>
